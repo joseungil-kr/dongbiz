@@ -1195,14 +1195,6 @@ function weekOf(utcStr: string): { key: string; label: string } {
   };
 }
 
-// 진입선 기준 키워드 유형(§6.4.5). 가이드 문서 '키워드 세 유형'과 같은 구분이다.
-function keywordTier(boundary: number | null): { label: string; color: string; desc: string } {
-  const b = Number(boundary) || 0;
-  if (b < 10) return { label: '틈새형', color: '#059669;background:#ECFDF5', desc: '리뷰 개수만으로는 변별력이 크지 않은 구간입니다. 기본 정보를 채우는 쪽이 빠릅니다.' };
-  if (b < 1000) return { label: '중간형', color: '#B45309;background:#FFFBEB', desc: '꾸준히 하면 닿는 구간입니다. 몇 달 단위의 시간이 필요합니다.' };
-  return { label: '고경쟁형', color: '#B91C1C;background:#FEF2F2', desc: '리뷰만으로 따라잡기 어려운 구간입니다. 더 좁은 키워드를 먼저 잡는 편이 현실적입니다.' };
-}
-
 function renderRankPageHtml(keyword: string, rows: any[], repKeyword: string, siblings: string[] = []): string {
   const batches = [...new Set(rows.map(r => r.collected_at))].sort();
   const latest = batches[batches.length - 1];
@@ -1230,7 +1222,10 @@ function renderRankPageHtml(keyword: string, rows: any[], repKeyword: string, si
   for (const r of rows) if (r.collected_at === prevBatch && r.rank) prevRank.set(r.place_id, r.rank);
 
   const reviews = top.map(r => Number(r.visitor_reviews) || 0);
-  const boundary = reviews[reviews.length - 1];
+  const lastObserved = top[top.length - 1];
+  const observedRank = lastObserved?.rank;
+  const observedReviews = reviews[reviews.length - 1] ?? 0;
+  const higherWithFewer = top.filter(r => r.rank < observedRank && (Number(r.visitor_reviews) || 0) < observedReviews).length;
   const tableRows = top.map(r => {
     const before = prevRank.get(r.place_id);
     const up = before ? before - r.rank : 0;
@@ -1307,7 +1302,6 @@ function renderRankPageHtml(keyword: string, rows: any[], repKeyword: string, si
 
   // 제목에 '플레이스·지표·상위노출' 같은 업계 용어를 반드시 넣는다(§6.4.2). "제주도 맛집 순위"로
   // 두면 맛집 찾는 소비자가 유입돼 이탈률만 오르고 전환은 0이다. 걸러낼 신호가 필요하다.
-  const tier = keywordTier(boundary);
   const mid = median(reviews);
 
   // ── 문서 구조화(§6.4.5). 문구를 pool에서 고르는 것이 아니라 **데이터 조건이 어떤 문단을
@@ -1318,28 +1312,23 @@ function renderRankPageHtml(keyword: string, rows: any[], repKeyword: string, si
   const midVote = median(top.map(r => Number(r.vote_count) || 0));
   const reviewLeader = [...top].sort((a, b) => (Number(b.visitor_reviews) || 0) - (Number(a.visitor_reviews) || 0))[0];
   const rankLeader = top[0];
-  const leaderMismatch = reviewLeader && rankLeader && reviewLeader.place_id !== rankLeader.place_id;
+  const leaderMismatch = reviewLeader && Number(rankLeader?.rank) === 1 && reviewLeader.place_id !== rankLeader.place_id;
 
-  const tierAdvice = tier.label === '틈새형'
-    ? `${keyword}는 상위권 리뷰 수가 낮아 리뷰 개수만으로는 순위가 갈리지 않는 구간입니다. 이런 키워드에서는 영업시간·찾아오는 길·상세설명처럼 등록만 하면 되는 항목을 채우는 쪽이 훨씬 빠릅니다. 다만 진입이 쉬운 만큼 검색량도 적으므로, 이 키워드 하나만으로는 방문자 수가 크게 늘지 않습니다.`
-    : tier.label === '중간형'
-      ? `${keyword}는 꾸준히 관리하면 닿는 구간입니다. 다만 몇 달 단위의 시간이 필요하고, 그동안 경쟁 업체도 움직이므로 진입선을 고정된 목표가 아니라 계속 올라가는 기준으로 봐야 합니다. 소상공인에게 가장 현실적인 목표가 대개 이 구간입니다.`
-      : `${keyword}는 리뷰만으로 따라잡기 어려운 구간입니다. 진입선이 ${boundary.toLocaleString()}건이므로 하루 10건씩 모아도 계산상 ${Math.max(1, Math.round(boundary / 10 / 30))}개월이 걸립니다. 정면으로 붙기보다 같은 손님이 칠 법한 더 좁은 키워드를 먼저 잡아 실제 방문을 만드는 순서가 현실적입니다.`;
 
   const changeBlock = changes > 0
-    ? `<p>최근 관측 ${recent.length}회 동안 이 키워드의 상위 ${top.length}위권에서 자리가 바뀐 것은 ${changes}회입니다. 순위가 고정되어 있지 않다는 뜻이며, 관리하지 않으면 밀리고 관리하면 올라갈 여지가 함께 있다는 신호입니다.</p>`
+    ? `<p>최근 관측 ${recent.length}회 중 상위 ${top.length}곳의 순서가 바뀐 경우는 ${changes}회였습니다.</p>`
     : '';
 
   const leaderBlock = leaderMismatch
-    ? `<p>눈여겨볼 점이 있습니다. 이 키워드에서 방문자 리뷰가 가장 많은 곳은 ${escapeHtml(reviewLeader.place_name || '-')}(${Number(reviewLeader.visitor_reviews || 0).toLocaleString()}건)인데, 실제 1위는 ${escapeHtml(rankLeader.place_name || '-')}(${Number(rankLeader.visitor_reviews || 0).toLocaleString()}건)입니다. 리뷰 수가 순위를 그대로 결정하지 않는다는 것을 이 키워드 안에서 바로 확인할 수 있습니다.</p>`
-    : `<p>이 키워드에서는 방문자 리뷰가 가장 많은 곳이 1위이기도 합니다. 다만 이것이 리뷰가 순위를 결정한다는 뜻은 아닙니다. 저희가 관측한 다른 키워드에서는 리뷰가 더 적은데도 더 높은 자리에 있는 업체가 흔하게 확인됩니다.</p>`;
+    ? `<p>이 표에서 방문자 리뷰가 가장 많은 업체는 ${escapeHtml(reviewLeader.place_name || '-')}(${Number(reviewLeader.visitor_reviews || 0).toLocaleString()}건)이고, 관측 1위는 ${escapeHtml(rankLeader.place_name || '-')}(${Number(rankLeader.visitor_reviews || 0).toLocaleString()}건)입니다.</p>`
+    : '';
 
   // 자동 FAQ. 조건에 따라 **문항 구성 자체가 달라지게** 한다. 키워드명만 바뀌고 나머지가
   // 같은 문항이 전 페이지에 반복되면 그 자체가 중복 신호가 된다.
   const faqs: { q: string; a: string }[] = [
     {
-      q: `${keyword} 1페이지에 들어가려면 방문자 리뷰가 몇 건 필요한가요?`,
-      a: `관측 기준으로 이 키워드의 1페이지 마지막 자리 업체는 방문자 리뷰 ${boundary.toLocaleString()}건을 보유하고 있습니다. 이 값을 진입선으로 보며, ${tier.label}에 해당합니다. 다만 리뷰는 여러 축 중 하나여서 이 숫자를 넘겼다고 진입이 보장되지는 않습니다.`,
+      q: `${keyword} 관측 ${observedRank}위 업체의 방문자 리뷰는 몇 건인가요?`,
+      a: `이 관측에서 ${observedRank}위 업체의 방문자 리뷰는 ${observedReviews.toLocaleString()}건이었습니다. 노출에 필요한 최소 리뷰 수나 예상 기간을 뜻하지 않습니다.`,
     },
     {
       q: `${keyword} 상위 업체들의 지표는 어느 정도인가요?`,
@@ -1355,7 +1344,7 @@ function renderRankPageHtml(keyword: string, rows: any[], repKeyword: string, si
   if (leaderMismatch) {
     faqs.push({
       q: `리뷰가 가장 많은 업체가 1위인가요?`,
-      a: `아닙니다. 이 키워드에서 리뷰가 가장 많은 곳과 실제 1위는 서로 다른 업체입니다. 방문자 수나 재방문률, 체류시간처럼 검색 화면에 표시되지 않는 지표가 함께 작용합니다.`,
+      a: `이 표에서는 방문자 리뷰가 가장 많은 업체와 관측 1위 업체가 다릅니다. 이 관측만으로 순위를 결정한 요인은 알 수 없습니다.`,
     });
   }
   faqs.push({
@@ -1364,7 +1353,7 @@ function renderRankPageHtml(keyword: string, rows: any[], repKeyword: string, si
   });
 
   const title = `${keyword} 플레이스 순위 분석 · 상위 ${top.length}곳 지표 비교`;
-  const desc = `'${keyword}' 플레이스 상위 ${top.length}곳의 순위와 방문자 리뷰·블로그 리뷰·사진 수 실측 데이터. 1페이지 진입선 ${boundary.toLocaleString()}건(${tier.label}). 기준일 ${fmtKST(latest).slice(0, 10)}.`;
+  const desc = `'${keyword}' 플레이스 상위 ${top.length}곳의 순위와 방문자 리뷰·블로그 리뷰·사진 수 관측 기록. 관측 ${observedRank}위 업체의 방문자 리뷰 ${observedReviews.toLocaleString()}건. 기준일 ${fmtKST(latest).slice(0, 10)}.`;
   const canonical = `https://dongbiz.com/rank/${encodeURIComponent(repKeyword)}`;
 
   return `<!DOCTYPE html><html lang="ko"><head>
@@ -1388,7 +1377,7 @@ function renderRankPageHtml(keyword: string, rows: any[], repKeyword: string, si
   <span>마지막 표본<b>광고 제외 ${latestRows.length}곳</b></span>
   <span>기록 출처<b>${escapeHtml(sourceLabel)}</b></span>
 </div>
-<p class="answer" id="aeo-direct-answer">'${escapeHtml(keyword)}' 검색 시 1페이지에 노출되는 업체는 ${top.length}곳이며, 마지막 자리 업체의 방문자 리뷰는 ${boundary.toLocaleString()}건입니다. 상위권 리뷰 중앙값은 ${mid.toLocaleString()}건, 사진 중앙값은 ${midPhoto.toLocaleString()}장입니다. 진입에 필요한 수준으로 보면 <b>${tier.label}</b>에 해당합니다.</p>
+<p class="answer" id="aeo-direct-answer">'${escapeHtml(keyword)}' 검색에서 상위 ${top.length}곳을 관측했습니다. 관측 ${observedRank}위 업체의 방문자 리뷰는 ${observedReviews.toLocaleString()}건입니다. 상위권 방문자 리뷰 중앙값은 ${mid.toLocaleString()}건, 사진 중앙값은 ${midPhoto.toLocaleString()}장입니다.</p>
 <table>
   <thead><tr><th>순위</th><th>업체명</th><th class="num">방문자 리뷰</th><th class="num">블로그 리뷰</th><th class="num">키워드 투표</th><th class="num">사진</th></tr></thead>
   <tbody>${tableRows}</tbody>
@@ -1396,22 +1385,16 @@ function renderRankPageHtml(keyword: string, rows: any[], repKeyword: string, si
 <h2>상위권 지표 요약</h2>
 <div class="cards">
   <div class="card"><span class="k">방문자 리뷰 중앙값</span><span class="v">${median(reviews).toLocaleString()}</span></div>
-  <div class="card"><span class="k">1페이지 진입선 (${top.length}위)</span><span class="v">${boundary.toLocaleString()}</span></div>
+  <div class="card"><span class="k">관측 ${observedRank}위 업체의 방문자 리뷰 수</span><span class="v">${observedReviews.toLocaleString()}</span></div>
   <div class="card"><span class="k">최근 관측 ${recent.length}회 중 순위 변동</span><span class="v">${changes}회</span></div>
 </div>
-<p style="margin-top:14px">이 키워드는 <b>${tier.label}</b>입니다. ${escapeHtml(tier.desc)}</p>
-${mid > 0 && boundary > 0 ? `<p>상위권 방문자 리뷰 중앙값은 ${mid.toLocaleString()}건인데 1페이지 진입선은 ${boundary.toLocaleString()}건입니다. ${
-  boundary > mid * 1.5
-    ? '진입선이 중앙값보다 높다는 것은 상위권 안에서도 아래쪽이 두껍다는 뜻이며, 중앙값만 보고 목표를 잡으면 실제보다 낮게 잡게 됩니다.'
-    : boundary * 1.5 < mid
-      ? '진입선이 중앙값보다 낮다는 것은 최상위 몇 곳이 평균을 끌어올리고 있다는 뜻이며, 평균을 목표로 삼으면 실제 필요보다 과하게 잡게 됩니다.'
-      : '진입선과 중앙값이 비슷해 상위권 분포가 고른 편입니다.'
-}</p>` : ''}
+<p>관측 ${observedRank}위 업체의 리뷰 수는 해당 시점의 관측값이며, 노출에 필요한 최소 리뷰 수나 예상 기간을 뜻하지 않습니다.</p>
+${higherWithFewer > 0 ? `<p>같은 표에서 관측 ${observedRank}위 업체보다 방문자 리뷰가 적지만 더 높은 순위에 오른 업체가 ${higherWithFewer}곳 있습니다.</p>` : ''}
 ${leaderBlock}
 ${changeBlock}
-<h2>이 키워드는 지금 도전할 만한가</h2>
-<p>${escapeHtml(tierAdvice)}</p>
-<p class="meta">유형별 접근법은 <a href="/guide/${encodeURIComponent(tier.label === '고경쟁형' ? '플레이스진입선리뷰' : '플레이스상위노출')}">${tier.label === '고경쟁형' ? '1페이지 진입에 리뷰가 몇 개 필요할까' : '플레이스 상위노출 방법 총정리'}</a>에서 더 자세히 다룹니다.</p>
+<h2>이 표를 어떻게 활용할까</h2>
+<p>리뷰 수 하나를 목표로 삼기보다, 같은 검색어의 후속 관측에서 순위와 공개 지표가 어떻게 달라지는지 비교해 보세요.</p>
+<p class="meta">관련 자료는 <a href="/guide/${encodeURIComponent('플레이스상위노출')}">플레이스 상위노출 방법 총정리</a>를 참고하세요.</p>
 ${weeklyBlock}
 <a class="cta" href="/">내 매장은 이 기준 대비 어디인지 무료로 진단하기</a>
 <p class="meta" style="text-align:center;margin-top:14px">기존 관측 데이터를 포함한 분석과 내 매장의 순위 상승에 필요한 상위노출 컨설팅은 <a href="/#contact">상담 신청</a>에서 받아보실 수 있습니다.</p>
@@ -1421,7 +1404,7 @@ ${faqs.map(f => `<details><summary>${escapeHtml(f.q)}</summary><p>${escapeHtml(f
 <ul class="sources">
   <li>동네장사가 '${escapeHtml(keyword)}'를 직접 조회해 수집한 관측 기록입니다. 누적 ${batches.length}회 관측, 최근 기준일 ${escapeHtml(fmtKST(latest).slice(0, 10))}.</li>
   <li>네이버 통합검색 플레이스 영역에서 광고를 제외한 순서를 기준으로, 1페이지 상위 ${top.length}곳의 공개 지표를 집계했습니다.</li>
-  <li>진입선은 1페이지 마지막 자리 업체의 방문자 리뷰 수를 뜻합니다. 방문자 리뷰는 영수증·예약 리뷰를 합산한 값이라 앱 화면의 후기 글 개수와 다를 수 있습니다.</li>
+  <li>방문자 리뷰 수는 영수증·예약 리뷰를 합산한 관측값으로, 앱 화면의 후기 글 개수와 다를 수 있습니다.</li>
   ${batches.length < 4 ? '<li>관측 회차가 아직 적어 순위 변동 경향은 결론을 낼 수 있는 단계가 아닙니다. 관측이 쌓이면 이 페이지도 함께 갱신됩니다.</li>' : ''}
   <li>네이버 공식 자료가 아닌 공개 정보 기반의 자체 분석이며, 순위는 검색자의 위치에 따라 다르게 표시될 수 있습니다.</li>
 </ul>
