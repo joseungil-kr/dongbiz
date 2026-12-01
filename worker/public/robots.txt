@@ -4,3 +4,4 @@ Disallow: /admin
 Disallow: /api/
 
 Sitemap: https://dongbiz.com/sitemap.xml
+Sitemap: https://dongbiz.com/sitemap-cost.xml
