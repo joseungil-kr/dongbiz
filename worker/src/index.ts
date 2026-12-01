@@ -1065,10 +1065,10 @@ const SEO_EDGE_TTL = 300;
  * (Cache-Control 헤더만으로는 부족) 명시적으로 put/match 한다. 쿼리스트링은 키에서 뺀다 —
  * 같은 페이지가 ?utm=... 같은 파라미터로 쪼개져 캐시가 비는 것을 막는다.
  */
-async function edgeCached(c: any, ttl: number, render: () => Promise<Response>): Promise<Response> {
+async function edgeCached(c: any, ttl: number, render: () => Promise<Response>, cacheVersion = ''): Promise<Response> {
   const url = new URL(c.req.url);
   const cache = typeof caches !== 'undefined' ? (caches as any).default : null;
-  const key = new Request(url.origin + url.pathname, { method: 'GET' });
+  const key = new Request(url.origin + url.pathname + (cacheVersion ? `?v=${cacheVersion}` : ''), { method: 'GET' });
   if (cache) {
     try {
       const hit = await cache.match(key);
@@ -1703,29 +1703,35 @@ app.get('/cost/:slug', c => {
   return html ? c.html(html) : c.notFound();
 });
 
+function sitemapResponse(urls: string) {
+  return new Response(`<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${urls}
+</urlset>`, { headers: { 'Content-Type': 'application/xml; charset=utf-8' } });
+}
+
+app.get('/sitemap-cost.xml', (c) => edgeCached(c, SEO_EDGE_TTL, async () => {
+  const urls = COST_URLS.map((url, i) => `  <url><loc>${url}</loc><changefreq>monthly</changefreq><priority>${i === 0 ? '0.8' : '0.7'}</priority></url>`).join('\n');
+  return sitemapResponse(urls);
+}));
+
 app.get('/sitemap.xml', async (c) => {
   const db = c.env.DB;
   return edgeCached(c, SEO_EDGE_TTL, async () => {
-  const keywords = db ? await eligibleRankKeywords(db) : [];
-  const urls = [
-    ...COST_URLS.map((url, i) => `  <url><loc>${url}</loc><changefreq>monthly</changefreq><priority>${i === 0 ? '0.8' : '0.7'}</priority></url>`),
-    '  <url><loc>https://dongbiz.com/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>',
-    '  <url><loc>https://dongbiz.com/guide</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>',
-    ...GUIDES.map(g =>
-      `  <url><loc>https://dongbiz.com/guide/${encodeURIComponent(g.slug)}</loc><lastmod>${g.updated}</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>`
-    ),
-    '  <url><loc>https://dongbiz.com/rank</loc><changefreq>daily</changefreq><priority>0.8</priority></url>',
-    ...keywords.map(k =>
-      `  <url><loc>https://dongbiz.com/rank/${encodeURIComponent(k)}</loc><changefreq>weekly</changefreq><priority>0.6</priority></url>`
-    ),
-  ].join('\n');
-  return c.body(`<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-${urls}
-</urlset>`, 200, {
-    'Content-Type': 'application/xml; charset=utf-8',
-  });
-  });
+    const keywords = db ? await eligibleRankKeywords(db) : [];
+    const urls = [
+      '  <url><loc>https://dongbiz.com/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>',
+      '  <url><loc>https://dongbiz.com/guide</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>',
+      ...GUIDES.map(g =>
+        `  <url><loc>https://dongbiz.com/guide/${encodeURIComponent(g.slug)}</loc><lastmod>${g.updated}</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>`
+      ),
+      '  <url><loc>https://dongbiz.com/rank</loc><changefreq>daily</changefreq><priority>0.8</priority></url>',
+      ...keywords.map(k =>
+        `  <url><loc>https://dongbiz.com/rank/${encodeURIComponent(k)}</loc><changefreq>weekly</changefreq><priority>0.6</priority></url>`
+      ),
+    ].join('\n');
+    return sitemapResponse(urls);
+  }, 'non-cost-v1');
 });
 
 // IndexNow Key Route
