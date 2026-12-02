@@ -12,7 +12,7 @@ import { notify, logDiagnosisToSheet, sendCustomerEmail, NotifyEnv } from './not
 import { GUIDES, GUIDE_BY_SLUG } from './guides';
 import { renderAdsPage, renderBlogPage, renderKeywordVolumePage, siteFooter, siteNav, SITE_FOOTER_CSS, SITE_NAV_CSS } from './pages';
 import { pickTopics, renderMiniHome, renderMiniTopic } from './minisite';
-import { getKeywordVolumes, lookupKeywordVolume, describeVolume, autocomplete, brandVariants, brandCore, normalizeKeyword, SearchAdEnv } from './searchad';
+import { getKeywordVolumes, lookupKeywordVolume, describeVolume, autocomplete, brandVariants, brandCore, normalizeKeyword, SearchAdError, SearchAdEnv } from './searchad';
 
 export interface Env extends NotifyEnv, SearchAdEnv {
   DB: D1Database; // 캐시·요청 한도도 이 D1을 쓴다 (§6 Phase A, 2026-11-19 KV→D1 이전)
@@ -321,7 +321,7 @@ app.get('/api/place', async (c) => {
   } catch (err: any) {
     console.error('진단 처리 중 오류:', err);
     c.executionCtx.waitUntil(notify(c.env, `⚠️ [진단 실패] query="${query}"\n${err.message || err}`));
-    if (err instanceof CollectionError) return c.json({ error: err.message, code: err.code, stage: err.stage }, 503);
+    if (err instanceof CollectionError) return c.json({ error: err.message, code: err.code, stage: err.stage, upstreamStatus: err.upstreamStatus }, err.code === 'NOT_FOUND' ? 404 : 503);
     return c.json({ error: err.message || '매장 정보를 찾을 수 없습니다.' }, 500);
   }
 });
@@ -656,7 +656,7 @@ app.get('/api/gap', async (c) => {
   } catch (err: any) {
     console.error('Gap 분석 중 오류:', err);
     c.executionCtx.waitUntil(notify(c.env, `⚠️ [Gap 분석 실패] placeId="${placeId}" keyword="${keyword || competitorQuery}"\n${err.message || err}\n(네이버 구조 변경 또는 차단 가능성 — §7 확인 요망)`));
-    if (err instanceof CollectionError) return c.json({ error: err.message, code: err.code, stage: err.stage }, 503);
+    if (err instanceof CollectionError) return c.json({ error: err.message, code: err.code, stage: err.stage, upstreamStatus: err.upstreamStatus }, err.code === 'NOT_FOUND' ? 404 : 503);
     return c.json({ error: err.message || 'Gap 분석에 실패했습니다.' }, 500);
   }
 });
@@ -706,6 +706,7 @@ app.get('/api/keyword-volume', async (c) => {
       await cachePut(c.env, cacheKey, cached, 60 * 60 * 24);
     } catch (err) {
       console.error('키워드 검색량 조회 실패:', err);
+      if (err instanceof SearchAdError) return c.json({ error: err.message, code: err.code, stage: 'keyword-volume', upstreamStatus: err.upstreamStatus }, 503);
       return c.json({ error: '검색량 서비스가 일시적으로 응답하지 않습니다. 잠시 뒤 다시 시도해 주세요.' }, 503);
     }
   }

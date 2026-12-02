@@ -34,6 +34,13 @@ export interface KeywordVolumeLookup {
   related: KeywordVolume[];
 }
 
+export class SearchAdError extends Error {
+  constructor(public code: string, public upstreamStatus?: number) {
+    super('검색량을 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.');
+    this.name = 'SearchAdError';
+  }
+}
+
 const API_HOST = 'https://api.searchad.naver.com';
 const PATH = '/keywordstool';
 const CACHE_TTL = 86400; // 월간 검색량이라 하루 캐시로 충분
@@ -93,22 +100,36 @@ async function fetchSearchAdRows(
   keywords: string[],
 ): Promise<KeywordVolume[]> {
   const { NAVER_AD_CUSTOMER_ID: customer, NAVER_AD_ACCESS_LICENSE: license, NAVER_AD_SECRET_KEY: secret } = env;
-  if (!customer || !license || !secret) throw new Error('SEARCH_AD_UNAVAILABLE');
+  if (!customer || !license || !secret) throw new SearchAdError('SEARCH_AD_UNAVAILABLE');
   const ts = String(Date.now());
   const signature = await sign(secret, ts, 'GET', PATH);
   const hints = keywords.map(normalize).join(',');
-  const res = await fetch(`${API_HOST}${PATH}?hintKeywords=${encodeURIComponent(hints)}&showDetail=1`, {
-    headers: {
-      'X-Timestamp': ts,
-      'X-API-KEY': license,
-      'X-Customer': customer,
-      'X-Signature': signature,
-    },
-  });
-  if (!res.ok) throw new Error(`SEARCH_AD_HTTP_${res.status}`);
-  const body = (await res.json()) as { keywordList?: any[] };
-  if (!Array.isArray(body.keywordList)) throw new Error('SEARCH_AD_INVALID_RESPONSE');
-  return body.keywordList.map(toKeywordVolume).filter((row): row is KeywordVolume => !!row);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(`${API_HOST}${PATH}?hintKeywords=${encodeURIComponent(hints)}&showDetail=1`, {
+      signal: controller.signal,
+      headers: {
+        'X-Timestamp': ts,
+        'X-API-KEY': license,
+        'X-Customer': customer,
+        'X-Signature': signature,
+      },
+    });
+    if (!res.ok) {
+      await res.body?.cancel();
+      throw new SearchAdError(`SEARCH_AD_HTTP_${res.status}`, res.status);
+    }
+    const body = (await res.json()) as { keywordList?: any[] };
+    if (!Array.isArray(body.keywordList)) throw new SearchAdError('SEARCH_AD_INVALID_RESPONSE');
+    if (body.keywordList.some(row => keywords.some(keyword => normalize(keyword) === normalize(String(row?.relKeyword || ''))) && !toKeywordVolume(row))) {
+      throw new SearchAdError('SEARCH_AD_INVALID_RESPONSE');
+    }
+    return body.keywordList.map(toKeywordVolume).filter((row): row is KeywordVolume => !!row);
+  } catch (err) {
+    if (err instanceof SearchAdError) throw err;
+    throw new SearchAdError(controller.signal.aborted ? 'SEARCH_AD_TIMEOUT' : (err as Error)?.name === 'SyntaxError' ? 'SEARCH_AD_INVALID_RESPONSE' : 'SEARCH_AD_NETWORK');
+  } finally { clearTimeout(timer); }
 }
 
 /** 힌트 5개 이하를 한 번에 조회. 기존 호출부에는 요청한 키워드만 반환한다. */

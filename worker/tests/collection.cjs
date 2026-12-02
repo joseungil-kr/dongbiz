@@ -24,12 +24,8 @@ function load(entry, fetch, timeout = false) {
   vm.runInNewContext(code, context);
   return module.exports;
 }
-function kv() {
-  const values = new Map();
-  return { values, async get(key, type) {
-    const value = values.get(key); return value == null ? null : type === 'json' ? JSON.parse(value) : value;
-  }, async put(key, value) { values.set(key, value); } };
-}
+const kv = require('./cache-db.cjs').cacheDB;
+
 const tests = [];
 function test(name, fn) { tests.push([name, fn]); }
 
@@ -70,7 +66,7 @@ test('Step 1 alias to Step 2 ID reuses full metrics; callers receive independent
     calls.push(url);
     return new Response(url.includes('search.naver') ? `https://map.naver.com/p/entry/place/${id}` : url.endsWith('/feed') ? feed : detail);
   });
-  const env = { CACHE: kv() };
+  const env = { DB: kv() };
   const first = await c.cachedPlace(env, 'Test Store', true);
   const second = await c.cachedPlace(env, id, true);
   assert.equal(calls.length, 3); assert.equal(second.recentNewsDate, '2026-09-11');
@@ -80,7 +76,7 @@ test('Step 1 alias to Step 2 ID reuses full metrics; callers receive independent
 test('home-only cache cannot masquerade as feed-complete; concurrent metrics merged', async () => {
   let calls = 0;
   const c = load('src/place-cache.ts', async url => { calls++; return new Response(url.endsWith('/feed') ? feed : detail); });
-  const env = { CACHE: kv() };
+  const env = { DB: kv() };
   await Promise.all([c.cachedPlace(env, id), c.cachedPlace(env, id)]);
   assert.equal(calls, 1);
   const full = await c.cachedPlace(env, id, true);
@@ -88,9 +84,9 @@ test('home-only cache cannot masquerade as feed-complete; concurrent metrics mer
 });
 test('failed feed cannot poison the full cache', async () => {
   const c = load('src/place-cache.ts', async url => new Response(url.endsWith('/feed') ? 'changed' : detail));
-  const env = { CACHE: kv() };
+  const env = { DB: kv() };
   await assert.rejects(c.cachedPlace(env, id, true), e => e.code === 'PARSE_CHANGED');
-  assert.equal(env.CACHE.values.has(`place:v10:${id}:feed`), false);
+  assert.equal(env.DB.values.has(`place:v10:${id}:feed`), false);
 });
 test('public debug probes are blocked before fetch; place returns structured 503', async () => {
   let calls = 0;
@@ -101,7 +97,7 @@ test('public debug probes are blocked before fetch; place returns structured 503
     assert.equal(res.status, 404);
   }
   assert.equal(calls, 0);
-  const res = await app.fetch(new Request('https://local.test/api/place?query=' + id), { CACHE: kv() }, ctx);
+  const res = await app.fetch(new Request('https://local.test/api/place?query=' + id), { DB: kv() }, ctx);
   assert.equal(res.status, 503); assert.equal((await res.json()).code, 'RATE_LIMITED');
 });
 test('legacy cached empty ranking is ignored and failures are not re-cached', async () => {
@@ -110,7 +106,7 @@ test('legacy cached empty ranking is ignored and failures are not re-cached', as
   await cache.put('v9:rank:test', '[]');
   let calls = 0;
   const app = load('src/index.ts', async () => { calls++; return new Response('blocked', { status: 429 }); }).default;
-  const res = await app.fetch(new Request(`https://local.test/api/gap?placeId=${id}&keyword=test`), { CACHE: cache }, { waitUntil() {} });
+  const res = await app.fetch(new Request(`https://local.test/api/gap?placeId=${id}&keyword=test`), { DB: cache }, { waitUntil() {} });
   assert.equal(res.status, 503); assert.equal(calls, 1); // rate limit must not trigger a legacy widget retry
   assert.equal((await res.json()).code, 'RATE_LIMITED');
 });
@@ -138,7 +134,7 @@ test('normal Step 1 to Step 2 succeeds without fetching own detail twice', async
     if (url.endsWith('/feed')) return new Response(feed);
     return new Response(url.includes(otherId) ? detail.replaceAll(id, otherId).replace('Test Store', 'Other Store') : detail);
   }).default;
-  const env = { CACHE: kv() };
+  const env = { DB: kv() };
   const background = [];
   const ctx = { waitUntil(p) { background.push(p); } };
   const first = await app.fetch(new Request('https://local.test/api/place?query=' + id), env, ctx);

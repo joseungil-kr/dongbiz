@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import { readFileSync, writeFileSync, readdirSync, mkdirSync } from 'node:fs';
 import assert from 'node:assert/strict';
@@ -7,7 +8,7 @@ const require = createRequire(new URL('worker/package.json',root));
 const esbuild = require('esbuild');
 mkdirSync(new URL('worker/.wrangler/cost-test/',root),{recursive:true});
 const outfile = new URL('worker/.wrangler/cost-test/cost.mjs',root);
-await esbuild.build({entryPoints:[new URL('worker/src/cost-pages.ts',root).pathname.slice(1)],bundle:true,platform:'node',format:'esm',outfile:outfile.pathname.slice(1)});
+await esbuild.build({entryPoints:[fileURLToPath(new URL('worker/src/cost-pages.ts',root))],bundle:true,platform:'node',format:'esm',outfile:fileURLToPath(outfile)});
 const {COST_PAGES,COST_URLS,renderCostPage,renderCostHub,costPlaces} = await import(outfile.href);
 assert.equal(COST_PAGES.length,15);
 assert.equal(new Set(COST_URLS).size,16);
@@ -28,7 +29,7 @@ const graph=JSON.parse(hub.match(/<script type="application\/ld\+json">([\s\S]*?
 assert.equal(graph[0]['@type'],'CollectionPage');
 assert.equal(graph[1].itemListElement.length,15);
 const index=readFileSync(new URL('worker/src/index.ts',root),'utf8');
-assert.ok(index.includes('...COST_URLS.map((url, i)'));
+assert.ok(index.includes('COST_URLS.map((url, i)'));
 assert.ok(index.includes('...COST_URLS,'));
 const ping=readFileSync(new URL('worker/scripts/ping_indexnow.cjs',root),'utf8');
 assert.ok(ping.includes('https://${HOST}/cost'));

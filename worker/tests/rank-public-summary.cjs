@@ -39,9 +39,15 @@ function vm(file, text) {
   new Function('module','exports','require',output)(mod,mod.exports,require);
   return mod.exports;
 }
-const baselineText=fs.existsSync(source+'.baseline') ? fs.readFileSync(source+'.baseline','utf8') : require('node:child_process').execFileSync('git',['show','d5b05df6616aeab918d7a437bf5e19742c22fbcf:worker/src/index.ts'],{cwd:root,encoding:'utf8'});
-const baseline=vm(source,baselineText).default;
+// Compare the old aggregate query with the summary using the same current renderer.
+const historical=require('node:child_process').execFileSync('git',['show','d5b05df6616aeab918d7a437bf5e19742c22fbcf:worker/src/index.ts'],{cwd:root,encoding:'utf8'});
+const aggregate=historical.match(/async function eligibleRankKeywordSummaries\([^]*?\n}/)[0]
+ .replace('env: CacheEnv, db: D1Database','db: D1Database')
+ .replaceAll('(env,','({ DB: db },').replaceAll('RANK_SUMMARY_CACHE_KEY',"'rank-keywords:v1'").replaceAll('RANK_SUMMARY_TTL','300');
 const candidateText=fs.readFileSync(source,'utf8');
+const baselineText=candidateText.replace(/async function eligibleRankKeywordSummaries\([^]*?\n}/,aggregate);
+assert.notEqual(baselineText,candidateText);
+const baseline=vm(source,baselineText).default;
 const candidate=vm(source,candidateText).default;
 const summary=vm(path.join(root,'src','rank-public-summary.ts'),fs.readFileSync(path.join(root,'src','rank-public-summary.ts'),'utf8'));
 let stats, failRead=false, failBatch=false, fetches=0; const captured=[];
@@ -91,7 +97,7 @@ function dbFor() {
 const db=dbFor();
 const env={DB:db,ADMIN_USER:'test',ADMIN_PASS:'test'};
 const rank=k=>'/rank/'+encodeURIComponent(k);
-const routes=['/rank',rank('안산맛집'),rank('동점a'),'/sitemap.xml','/admin/cron/run/indexnow'];
+const routes=['/rank',rank('안산맛집'),rank('동점a'),'/sitemap.xml','/admin/cron/run/indexnow','/sitemap-cost.xml'];
 function reset(){stats={scans:0,scopedQueries:0,summaryReads:0,cacheProbeRows:0,estimatedRows:0};return stats;}
 function req(app,url,method='GET',envOverride=env){
  return app.fetch(new Request('https://dongbiz.com'+url,{method,headers:{Authorization:'Basic '+btoa('test:test')}}),envOverride,{waitUntil(){}});
@@ -99,7 +105,7 @@ function req(app,url,method='GET',envOverride=env){
 (async()=>{
  let before=reset(),old=[],updated=[];
  for(const route of routes){
-   fixtures.exec("DELETE FROM edge_cache WHERE cache_key='rank-keywords:v1'");
+   if (route !== '/sitemap-cost.xml') fixtures.exec("DELETE FROM edge_cache WHERE cache_key='rank-keywords:v1'");
    const r=await req(baseline,route);old.push([r.status,await r.text()]);
  }
  fixtures.exec(migration);
@@ -112,7 +118,8 @@ function req(app,url,method='GET',envOverride=env){
  assert.equal(after.summaryReads,5);
  assert.match(old[0][1],/관측 2회 · 업체/);
  assert.match(old[0][1],/미등록 이력/);
- assert.match(old[3][1],/\/cost\//);
+ assert.doesNotMatch(old[3][1],/\/cost\//);
+ assert.match(old[5][1],/\/cost\//);
  assert.match(old[1][1],/rel="canonical" href="https:\/\/dongbiz\.com\/rank\/%EC%95%88%EC%82%B0%EB%A7%9B%EC%A7%91"/);
  assert.match(old[2][1],/rel="canonical" href="https:\/\/dongbiz\.com\/rank\/%EB%8F%99%EC%A0%90%20a"/);
  let warmBefore=reset();

@@ -20,7 +20,7 @@ test('name searches return choices; no detail request until selection', async ()
   const app = load('src/index.ts', async url => {
     urls.push(url); return new Response(url.includes('search.naver') ? candidateHtml() : url.endsWith('/feed') ? feed : detail);
   }).default;
-  const env = { CACHE: kv() }, ctx = { waitUntil() {} };
+  const env = { DB: kv() }, ctx = { waitUntil() {} };
   const result = await app.fetch(new Request('https://local/api/place?query=' + encodeURIComponent('같은상호')), env, ctx);
   const choices = await result.json();
   assert.equal(choices.requiresSelection, true);
@@ -94,9 +94,10 @@ test('explicit empty list is an empty result, GraphQL errors are failures', asyn
   await assert.rejects(fail.collectSearchListing('빈검색'), e => e.code === 'PARSE_CHANGED');
 });
 
-function fakeDB(failWrite = false) {
+function fakeDB(failWrite = false, cache = kv()) {
   const histories = new Map();
   return { histories, prepare(sql) {
+    if (/edge_cache|edge_counters|sqlite_master/.test(sql)) return cache.prepare(sql);
     let args;
     return { bind(...values) { args = values; return this; }, async run() {
       if (sql.includes('INSERT INTO search_histories')) {
@@ -114,7 +115,7 @@ function fakeDB(failWrite = false) {
   }, async batch() { return []; } };
 }
 test('deep rank and source/range saved and restored; only successful analyses consume quota', async () => {
-  const db = fakeDB(), cache = kv(), tasks = [];
+  const cache = kv(), db = fakeDB(false, cache), tasks = [];
   await cache.put(`place:v10:${id}:feed`, JSON.stringify({placeId:id,name:'Test',seoMetrics:{visitorReviewsTotal:12,hasTalktalk:false}}));
   const app = load('src/index.ts', async (url, init) => {
     if (url.includes('pcmap-api')) {
@@ -125,7 +126,7 @@ test('deep rank and source/range saved and restored; only successful analyses co
     assert.ok(match, 'only known detail URLs requested');
     return new Response(detail.replaceAll(id, match[1]));
   }).default;
-  const env = { CACHE:cache, DB:db }, ctx = { waitUntil(p) { tasks.push(p); } };
+  const env = { DB:db }, ctx = { waitUntil(p) { tasks.push(p); } };
   const req = () => new Request(`https://local/api/gap?placeId=${id}&keyword=지역맛집`, {headers:{'CF-Connecting-IP':'fixture'}});
   const response = await app.fetch(req(),env,ctx);
   const data = await response.json(); assert.equal(response.status,200);
@@ -151,7 +152,7 @@ test('failed collection and failed persistence do not spend daily allowance', as
       if(url.includes('pcmap-api'))return graphql([{id:'7654321',name:'다른업체'}]);
       return new Response(detail.replaceAll(id,'7654321'));
     }).default;
-    const res=await app.fetch(new Request(`https://local/api/gap?placeId=${id}&keyword=지역맛집`),{CACHE:cache,DB:fakeDB(true)},{waitUntil(){}});
+    const res=await app.fetch(new Request(`https://local/api/gap?placeId=${id}&keyword=지역맛집`),{DB:fakeDB(true, cache)},{waitUntil(){}});
     assert.equal(res.status,503);
     assert.equal([...cache.values.keys()].some(k=>k.startsWith('gaplimit:')),false);
   }
@@ -173,11 +174,11 @@ test('rate-limited keyword reuses its latest successful map observation without 
   }).default;
   const ctx = { waitUntil() {} };
   const request = () => new Request(`https://local/api/gap?placeId=${id}&keyword=${encodeURIComponent(keyword)}`);
-  const first = await app.fetch(request(), { CACHE: cache }, ctx);
+  const first = await app.fetch(request(), { DB: cache }, ctx);
   assert.equal(first.status, 200, await first.text());
   cache.values.delete(`v9:map-list:v2:place:${keyword}`);
   blocked = true;
-  const second = await app.fetch(request(), { CACHE: cache }, ctx);
+  const second = await app.fetch(request(), { DB: cache }, ctx);
   const data = await second.json();
   assert.equal(second.status, 200);
   assert.equal(data.rankObservation.status, 'stale_success');
@@ -198,7 +199,7 @@ test('keyword volume keeps related ad keywords, caches them, and never consumes 
       { relKeyword: '누락값', monthlyPcQcCnt: null, monthlyMobileQcCnt: 20, compIdx: '낮음' },
     ] }));
   }).default;
-  const cache = kv(), env = { CACHE: cache, NAVER_AD_CUSTOMER_ID: 'customer', NAVER_AD_ACCESS_LICENSE: 'license', NAVER_AD_SECRET_KEY: 'secret' };
+  const cache = kv(), env = { DB: cache, NAVER_AD_CUSTOMER_ID: 'customer', NAVER_AD_ACCESS_LICENSE: 'license', NAVER_AD_SECRET_KEY: 'secret' };
   const request = () => new Request('https://local/api/keyword-volume?q=' + encodeURIComponent('안산 맛집'), { headers: { 'CF-Connecting-IP': 'fixture' } });
   const first = await app.fetch(request(), env, { waitUntil() {} });
   assert.equal(first.status, 200);
@@ -248,7 +249,8 @@ test('gap result leads with priorities and hides the mini-site preview', () => {
 test('public rank pages expose observation metadata and exclude non-relevance rows', () => {
   const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'index.ts'), 'utf8');
   assert.match(source, /eligibleRankKeywordSummaries/);
-  assert.match(source, /COUNT\(DISTINCT place_id\) AS places/);
+  const summary = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'rank-public-summary.ts'), 'utf8');
+  assert.match(summary, /COUNT\(DISTINCT place_id\)/);
   assert.match(source, /마지막 표본/);
   assert.match(source, /기록 출처/);
   assert.match(source, /WHERE keyword = \? AND rank IS NOT NULL/);

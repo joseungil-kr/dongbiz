@@ -1,8 +1,10 @@
 /** Shared Naver transport. No response bodies or credentials are logged. */
-export type CollectionCode = 'RATE_LIMITED' | 'BLOCKED' | 'UPSTREAM_HTTP' | 'TIMEOUT' | 'NETWORK' | 'PARSE_CHANGED';
+export type CollectionCode = 'RATE_LIMITED' | 'BLOCKED' | 'UPSTREAM_HTTP' | 'TIMEOUT' | 'NETWORK' | 'PARSE_CHANGED' | 'NOT_FOUND';
 export class CollectionError extends Error {
   constructor(public code: CollectionCode, public stage: string, public upstreamStatus?: number) {
-    super(code === 'PARSE_CHANGED'
+    super(code === 'NOT_FOUND'
+      ? '해당 플레이스 정보를 찾을 수 없습니다. 현재 네이버 지도 공유주소를 확인해 주세요.'
+      : code === 'PARSE_CHANGED'
       ? '네이버 응답에서 필요한 정보를 확인하지 못했습니다. 전화번호 또는 공유주소로 검색해 보시거나 잠시 후 다시 시도해주세요.'
       : '네이버 정보 수집이 일시적으로 지연되고 있습니다. 잠시 후 다시 시도해주세요.');
     this.name = 'CollectionError';
@@ -12,7 +14,7 @@ export class CollectionError extends Error {
 // Isolate-local protection, not a distributed lock. Independent Worker instances
 // can still overlap; a shared scheduler is a separate deployment decision.
 const pending = new Map<string, Promise<string>>();
-const cooldowns = new Map<string, number>();
+const cooldowns = new Map<string, { until: number; code: 'RATE_LIMITED' | 'BLOCKED'; status: number }>();
 let nextStart = 0;
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -30,7 +32,8 @@ export async function naverHtml(url: string, stage: string, headers: HeadersInit
     const delay = Math.max(0, nextStart - Date.now());
     nextStart = Date.now() + delay + 1000;
     if (delay) await sleep(delay);
-    if ((cooldowns.get(host) || 0) > Date.now()) throw new CollectionError('RATE_LIMITED', stage);
+    const cooldown = cooldowns.get(host);
+    if (cooldown && cooldown.until > Date.now()) throw collectionFailure(cooldown.code, stage, cooldown.status);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15000);
     try {
@@ -47,7 +50,7 @@ export async function naverHtml(url: string, stage: string, headers: HeadersInit
         if (res.status === 429 || res.status === 403) {
           const retry = res.headers.get('Retry-After');
           const seconds = retry && /^\d+$/.test(retry) ? Number(retry) : 60;
-          cooldowns.set(host, Date.now() + Math.min(Math.max(seconds, 60), 900) * 1000);
+          cooldowns.set(host, { until: Date.now() + Math.min(Math.max(seconds, 60), 900) * 1000, code, status: res.status });
         }
         await res.body?.cancel();
         throw collectionFailure(code, stage, res.status);
@@ -55,7 +58,7 @@ export async function naverHtml(url: string, stage: string, headers: HeadersInit
       const html = await res.text();
       // Merely containing an ncaptcha script is NOT proof of a challenge.
       if (/<title[^>]*>[^<]*(?:captcha|접근\s*제한|접속\s*차단|보안\s*확인)/i.test(html)) {
-        cooldowns.set(host, Date.now() + 60000);
+        cooldowns.set(host, { until: Date.now() + 60000, code: 'BLOCKED', status: res.status });
         throw collectionFailure('BLOCKED', stage, res.status);
       }
       return html;

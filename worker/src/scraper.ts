@@ -142,6 +142,12 @@ export async function scrapeFullPlaceMetrics(queryOrId: string, includeFeed = fa
   let state: any;
   try { state = JSON.parse(apolloMatch[1]); }
   catch { throw collectionFailure('PARSE_CHANGED', 'detail-json'); }
+  const missing = Object.entries(state.ROOT_QUERY || {}).some(([key, value]) => {
+    if (!key.startsWith('placeDetail(') || value !== null) return false;
+    try { return String(JSON.parse(key.slice(key.indexOf('(') + 1, -1)).input?.id) === placeId; }
+    catch { return false; }
+  });
+  if (missing) throw collectionFailure('NOT_FOUND', 'detail-base', 200);
   const keys = Object.keys(state);
 
   const baseKey = keys.find(k => k.startsWith(`PlaceDetailBase:${placeId}`));
