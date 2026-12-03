@@ -1,3 +1,4 @@
+import { renderObservationPage, StoredVolume } from './rank-observation';
 import { Hono } from 'hono';
 import { readRankPublicSummary, refreshRankPublicSummary, retryRankPublicSummary } from './rank-public-summary';
 import { COST_URLS, renderCostHub, renderCostPage } from './cost-pages';
@@ -1196,226 +1197,8 @@ function weekOf(utcStr: string): { key: string; label: string } {
   };
 }
 
-function renderRankPageHtml(keyword: string, rows: any[], repKeyword: string, siblings: string[] = []): string {
-  const batches = [...new Set(rows.map(r => r.collected_at))].sort();
-  const latest = batches[batches.length - 1];
-  const top = dedupeByPlace(
-    rows.filter(r => r.collected_at === latest && r.rank).sort((a, b) => a.rank - b.rank)
-  ).slice(0, TOP_N);
-  const latestRows = dedupeByPlace(rows.filter(r => r.collected_at === latest && r.rank).sort((a, b) => a.rank - b.rank));
-  const sourceLabel = [...new Set(latestRows.map(r => r.source))]
-    .map(source => source === 'cron' ? '자동 관측 기록' : '사용자 진단 기록').join(' · ') || '관측 기록';
-
-  // 변동성: 연속한 관측 사이에 상위권 순서가 바뀐 횟수. 개별 업체의 궤적은 드러내지 않는
-  // 집계 수치라 §6.1.2b의 1단에 해당한다.
-  const recent = batches.slice(-10);
-  const orderOf = (batch: string) => dedupeByPlace(
-    rows.filter(r => r.collected_at === batch && r.rank).sort((a, b) => a.rank - b.rank))
-    .slice(0, TOP_N).map(r => r.place_id).join(',');
-  let changes = 0;
-  for (let i = 1; i < recent.length; i++) if (orderOf(recent[i]) !== orderOf(recent[i - 1])) changes++;
-
-  // 직전 관측 대비 순위 변동. **상승만** 표시한다 — 특정 업체명 옆에 "하락"이 검색에 노출되면
-  // §6.1.3 리스크 2(신용훼손 시비)가 그대로 살아난다. 또한 "왜 올랐는지"(지표 델타)는 계속
-  // 감춘다. 사실만 보여주고 해석은 진단으로 유도하는 게 §6.1.2b의 취지다.
-  const prevBatch = batches[batches.length - 2];
-  const prevRank = new Map<string, number>();
-  for (const r of rows) if (r.collected_at === prevBatch && r.rank) prevRank.set(r.place_id, r.rank);
-
-  const reviews = top.map(r => Number(r.visitor_reviews) || 0);
-  const lastObserved = top[top.length - 1];
-  const observedRank = lastObserved?.rank;
-  const observedReviews = reviews[reviews.length - 1] ?? 0;
-  const higherWithFewer = top.filter(r => r.rank < observedRank && (Number(r.visitor_reviews) || 0) < observedReviews).length;
-  const tableRows = top.map(r => {
-    const before = prevRank.get(r.place_id);
-    const up = before ? before - r.rank : 0;
-    let riseBlock = '';
-    if (!before) {
-      riseBlock = `<div class="rise"><span class="riseBadge">▲ 신규</span> 최근 순위권에 새로 진입했습니다. <a class="riseBtn" href="/">내 매장 진단하기</a></div>`;
-    } else if (up > 0) {
-      riseBlock = `<div class="rise"><span class="riseBadge">▲ ${up}</span> 최근 순위 상승 이슈가 있었습니다. <a class="riseBtn" href="/">내 매장 진단하기</a></div>`;
-    }
-    return `<tr>
-    <td class="rank">${r.rank}</td>
-    <td>${escapeHtml(r.place_name || '-')}${riseBlock}</td>
-    <td class="num">${Number(r.visitor_reviews || 0).toLocaleString()}</td>
-    <td class="num">${Number(r.blog_reviews || 0).toLocaleString()}</td>
-    <td class="num">${Number(r.vote_count || 0).toLocaleString()}</td>
-    <td class="num">${Number(r.photo_count || 0).toLocaleString()}</td>
-  </tr>`;
-  }).join('');
-
-  // ── 주차별 순위표(§6.4.3). 관측 주차가 3주 이상 쌓였을 때만 켠다. 빈칸투성이 표는
-  // 부실해 보이므로 그 전에는 위의 단일 시점 표만 보여준다.
-  // 화살표·하락 표기는 넣지 않는다(§6.4.4) — 순위 숫자만 두면 사실 나열이지만 화살표를
-  // 붙이는 순간 평가가 되어 신용훼손 리스크가 생긴다.
-  const byWeek = new Map<string, { label: string; batch: string }>();
-  for (const b of batches) {
-    const w = weekOf(b);
-    byWeek.set(w.key, { label: w.label, batch: b }); // 같은 주에 여러 번이면 마지막 관측이 대표값
-  }
-  const weeks = [...byWeek.entries()].sort((a, b) => a[0].localeCompare(b[0])).slice(-4);
-  let weeklyBlock = '';
-  if (weeks.length >= 3) {
-    const rankAt = (batch: string) => {
-      const m = new Map<string, number>();
-      for (const r of dedupeByPlace(rows.filter(x => x.collected_at === batch && x.rank).sort((a, b) => a.rank - b.rank))) {
-        m.set(r.place_id, r.rank);
-      }
-      return m;
-    };
-    const maps = weeks.map(([, v]) => rankAt(v.batch));
-    const head = weeks.map(([, v]) => `<th class="num">${escapeHtml(v.label)}</th>`).join('');
-    const body = top.map((r, i) => `<tr>
-      <td>${escapeHtml(r.place_name || '-')}</td>
-      ${maps.map(m => `<td class="num">${m.has(r.place_id) ? m.get(r.place_id) + '위' : '<span style="color:#CBD5E1">–</span>'}</td>`).join('')}
-    </tr>`).join('');
-    weeklyBlock = `
-<h2>최근 ${weeks.length}주 순위 추이</h2>
-<div style="overflow-x:auto"><table>
-  <thead><tr><th>업체명</th>${head}</tr></thead>
-  <tbody>${body}
-    <tr><td colspan="${weeks.length + 1}" style="background:#F8FAFC"><b>내 매장은 이 표에 없나요?</b> 아래 무료로 진단하기 버튼을 클릭하시면 내 매장의 상황을 확인하실 수 있습니다.</td></tr>
-  </tbody>
-</table></div>
-<p class="meta" style="margin-top:10px">각 주의 마지막 관측을 그 주의 순위로 표기했습니다. 관측이 없는 주는 –로 표시됩니다.</p>`;
-  }
-
-  // 순위표를 기계가 읽을 수 있게 ItemList로 노출. 사실(순위·상호명)만 담는다 —
-  // 평가·등급을 구조화 데이터로 내보내면 §6.1.3의 신용 리스크가 그대로 따라온다.
-  const jsonLd = JSON.stringify({
-    '@context': 'https://schema.org',
-    '@type': 'ItemList',
-    name: `${keyword} 네이버 플레이스 순위`,
-    numberOfItems: top.length,
-    itemListElement: top.map(r => ({
-      '@type': 'ListItem',
-      position: r.rank,
-      name: r.place_name || '',
-    })),
-  }).replace(/</g, '\\u003c');
-  const faqLd = (list: { q: string; a: string }[]) => JSON.stringify({
-    '@context': 'https://schema.org',
-    '@type': 'FAQPage',
-    mainEntity: list.map(f => ({ '@type': 'Question', name: f.q, acceptedAnswer: { '@type': 'Answer', text: f.a } })),
-  }).replace(/</g, '\\u003c');
-
-  // 제목에 '플레이스·지표·상위노출' 같은 업계 용어를 반드시 넣는다(§6.4.2). "제주도 맛집 순위"로
-  // 두면 맛집 찾는 소비자가 유입돼 이탈률만 오르고 전환은 0이다. 걸러낼 신호가 필요하다.
-  const mid = median(reviews);
-
-  // ── 문서 구조화(§6.4.5). 문구를 pool에서 고르는 것이 아니라 **데이터 조건이 어떤 문단을
-  // 쓸지 결정**한다. 그래서 키워드마다 실제로 다른 글이 되고, 조건이 안 맞으면 그 문단은
-  // 아예 생기지 않는다(빈 내용을 채우려 문장을 늘리지 않는다).
-  const midBlog = median(top.map(r => Number(r.blog_reviews) || 0));
-  const midPhoto = median(top.map(r => Number(r.photo_count) || 0));
-  const midVote = median(top.map(r => Number(r.vote_count) || 0));
-  const reviewLeader = [...top].sort((a, b) => (Number(b.visitor_reviews) || 0) - (Number(a.visitor_reviews) || 0))[0];
-  const rankLeader = top[0];
-  const leaderMismatch = reviewLeader && Number(rankLeader?.rank) === 1 && reviewLeader.place_id !== rankLeader.place_id;
-
-
-  const changeBlock = changes > 0
-    ? `<p>최근 관측 ${recent.length}회 중 상위 ${top.length}곳의 순서가 바뀐 경우는 ${changes}회였습니다.</p>`
-    : '';
-
-  const leaderBlock = leaderMismatch
-    ? `<p>이 표에서 방문자 리뷰가 가장 많은 업체는 ${escapeHtml(reviewLeader.place_name || '-')}(${Number(reviewLeader.visitor_reviews || 0).toLocaleString()}건)이고, 관측 1위는 ${escapeHtml(rankLeader.place_name || '-')}(${Number(rankLeader.visitor_reviews || 0).toLocaleString()}건)입니다.</p>`
-    : '';
-
-  // 자동 FAQ. 조건에 따라 **문항 구성 자체가 달라지게** 한다. 키워드명만 바뀌고 나머지가
-  // 같은 문항이 전 페이지에 반복되면 그 자체가 중복 신호가 된다.
-  const faqs: { q: string; a: string }[] = [
-    {
-      q: `${keyword} 관측 ${observedRank}위 업체의 방문자 리뷰는 몇 건인가요?`,
-      a: `이 관측에서 ${observedRank}위 업체의 방문자 리뷰는 ${observedReviews.toLocaleString()}건이었습니다. 노출에 필요한 최소 리뷰 수나 예상 기간을 뜻하지 않습니다.`,
-    },
-    {
-      q: `${keyword} 상위 업체들의 지표는 어느 정도인가요?`,
-      a: `상위 ${top.length}곳의 중앙값은 방문자 리뷰 ${mid.toLocaleString()}건, 블로그·카페 리뷰 ${midBlog.toLocaleString()}건, 사진 ${midPhoto.toLocaleString()}장, 키워드 투표 ${midVote.toLocaleString()}표입니다.`,
-    },
-  ];
-  if (changes > 0) {
-    faqs.push({
-      q: `${keyword} 순위는 자주 바뀌나요?`,
-      a: `최근 관측 ${recent.length}회 중 ${changes}회 자리가 바뀌었습니다. 관측 기간이 길어질수록 이 수치의 신뢰도가 올라갑니다.`,
-    });
-  }
-  if (leaderMismatch) {
-    faqs.push({
-      q: `리뷰가 가장 많은 업체가 1위인가요?`,
-      a: `이 표에서는 방문자 리뷰가 가장 많은 업체와 관측 1위 업체가 다릅니다. 이 관측만으로 순위를 결정한 요인은 알 수 없습니다.`,
-    });
-  }
-  faqs.push({
-    q: `내 매장의 ${keyword} 순위는 어떻게 확인하나요?`,
-    a: `동네장사에서 상호나 전화번호와 이 키워드를 넣으면 상위 ${top.length}곳을 실시간으로 수집해 내 매장의 위치와 지표 격차를 함께 보여줍니다. 무료이며 로그인이 필요 없습니다.`,
-  });
-
-  const title = `${keyword} 플레이스 순위 분석 · 상위 ${top.length}곳 지표 비교`;
-  const desc = `'${keyword}' 플레이스 상위 ${top.length}곳의 순위와 방문자 리뷰·블로그 리뷰·사진 수 관측 기록. 관측 ${observedRank}위 업체의 방문자 리뷰 ${observedReviews.toLocaleString()}건. 기준일 ${fmtKST(latest).slice(0, 10)}.`;
-  const canonical = `https://dongbiz.com/rank/${encodeURIComponent(repKeyword)}`;
-
-  return `<!DOCTYPE html><html lang="ko"><head>
-<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>동네장사 | ${escapeHtml(title)}</title>
-<meta name="description" content="${escapeHtml(desc)}">
-<link rel="canonical" href="${escapeHtml(canonical)}">
-<meta property="og:title" content="${escapeHtml(title)}">
-<meta property="og:description" content="${escapeHtml(desc)}">
-<meta property="og:url" content="${escapeHtml(canonical)}">
-<meta property="og:image" content="https://dongbiz.com/og-image.png">
-<meta name="twitter:card" content="summary_large_image">
-<script type="application/ld+json">${jsonLd}</script>
-<script type="application/ld+json">${faqLd(faqs)}</script>
-<style>${RANK_PAGE_STYLE}${SITE_FOOTER_CSS}</style></head><body><div class="wrap">
-<header><a href="/">동네장사</a> · <a href="/rank">키워드 전체 목록</a> · <a href="/guide">상위노출 가이드</a></header>
-<h1>${escapeHtml(title)}</h1>
-<p class="meta">기준일 ${escapeHtml(fmtKST(latest))} · 관측 ${batches.length}회 누적 · 네이버 통합검색 플레이스 영역 기준</p>
-<div class="observation" aria-label="관측 정보">
-  <span>마지막 확인<b>${escapeHtml(fmtKST(latest))}</b></span>
-  <span>마지막 표본<b>광고 제외 ${latestRows.length}곳</b></span>
-  <span>기록 출처<b>${escapeHtml(sourceLabel)}</b></span>
-</div>
-<p class="answer" id="aeo-direct-answer">'${escapeHtml(keyword)}' 검색에서 상위 ${top.length}곳을 관측했습니다. 관측 ${observedRank}위 업체의 방문자 리뷰는 ${observedReviews.toLocaleString()}건입니다. 상위권 방문자 리뷰 중앙값은 ${mid.toLocaleString()}건, 사진 중앙값은 ${midPhoto.toLocaleString()}장입니다.</p>
-<table>
-  <thead><tr><th>순위</th><th>업체명</th><th class="num">방문자 리뷰</th><th class="num">블로그 리뷰</th><th class="num">키워드 투표</th><th class="num">사진</th></tr></thead>
-  <tbody>${tableRows}</tbody>
-</table>
-<h2>상위권 지표 요약</h2>
-<div class="cards">
-  <div class="card"><span class="k">방문자 리뷰 중앙값</span><span class="v">${median(reviews).toLocaleString()}</span></div>
-  <div class="card"><span class="k">관측 ${observedRank}위 업체의 방문자 리뷰 수</span><span class="v">${observedReviews.toLocaleString()}</span></div>
-  <div class="card"><span class="k">최근 관측 ${recent.length}회 중 순위 변동</span><span class="v">${changes}회</span></div>
-</div>
-<p>관측 ${observedRank}위 업체의 리뷰 수는 해당 시점의 관측값이며, 노출에 필요한 최소 리뷰 수나 예상 기간을 뜻하지 않습니다.</p>
-${higherWithFewer > 0 ? `<p>같은 표에서 관측 ${observedRank}위 업체보다 방문자 리뷰가 적지만 더 높은 순위에 오른 업체가 ${higherWithFewer}곳 있습니다.</p>` : ''}
-${leaderBlock}
-${changeBlock}
-<h2>이 표를 어떻게 활용할까</h2>
-<p>리뷰 수 하나를 목표로 삼기보다, 같은 검색어의 후속 관측에서 순위와 공개 지표가 어떻게 달라지는지 비교해 보세요.</p>
-<p class="meta">관련 자료는 <a href="/guide/${encodeURIComponent('플레이스상위노출')}">플레이스 상위노출 방법 총정리</a>를 참고하세요.</p>
-${weeklyBlock}
-<a class="cta" href="/">내 매장은 이 기준 대비 어디인지 무료로 진단하기</a>
-<p class="meta" style="text-align:center;margin-top:14px">기존 관측 데이터를 포함한 분석과 내 매장의 순위 상승에 필요한 상위노출 컨설팅은 <a href="/#contact">상담 신청</a>에서 받아보실 수 있습니다.</p>
-<h2>자주 묻는 질문</h2>
-${faqs.map(f => `<details><summary>${escapeHtml(f.q)}</summary><p>${escapeHtml(f.a)}</p></details>`).join('')}
-<h2>이 페이지 숫자의 출처</h2>
-<ul class="sources">
-  <li>동네장사가 '${escapeHtml(keyword)}'를 직접 조회해 수집한 관측 기록입니다. 누적 ${batches.length}회 관측, 최근 기준일 ${escapeHtml(fmtKST(latest).slice(0, 10))}.</li>
-  <li>네이버 통합검색 플레이스 영역에서 광고를 제외한 순서를 기준으로, 1페이지 상위 ${top.length}곳의 공개 지표를 집계했습니다.</li>
-  <li>방문자 리뷰 수는 영수증·예약 리뷰를 합산한 관측값으로, 앱 화면의 후기 글 개수와 다를 수 있습니다.</li>
-  ${batches.length < 4 ? '<li>관측 회차가 아직 적어 순위 변동 경향은 결론을 낼 수 있는 단계가 아닙니다. 관측이 쌓이면 이 페이지도 함께 갱신됩니다.</li>' : ''}
-  <li>네이버 공식 자료가 아닌 공개 정보 기반의 자체 분석이며, 순위는 검색자의 위치에 따라 다르게 표시될 수 있습니다.</li>
-</ul>
-${siblings.length ? `<h2>다른 키워드 순위 현황</h2>
-<div class="kwlist">${siblings.map(k => `<a href="/rank/${encodeURIComponent(k)}">${escapeHtml(k)}</a>`).join('')}</div>` : ''}
-<div class="navcards">
-  <a href="/rank"><span class="t">전체 키워드 순위 현황<span class="arw">→</span></span><span class="d">관측 중인 키워드를 한눈에 봅니다</span></a>
-  <a href="/guide"><span class="t">플레이스 상위노출 가이드<span class="arw">→</span></span><span class="d">순위를 올리는 기준과 방법</span></a>
-</div>
-</div>${siteFooter()}</body></html>`;
+function renderRankPageHtml(keyword: string, rows: any[], repKeyword: string, siblings: string[] = [], volume: StoredVolume | null = null): string {
+  return renderObservationPage(keyword, rows, repKeyword, siblings, volume, RANK_PAGE_STYLE + SITE_FOOTER_CSS, siteFooter());
 }
 
 app.get('/rank/:keyword', async (c) => {
@@ -1449,7 +1232,17 @@ app.get('/rank/:keyword', async (c) => {
   // 띄어쓰기 변형으로 들어와도 대표 표기 한 곳으로 canonical을 모아 중복 색인을 막는다.
   const reps = await eligibleRankKeywords(db);
   const repKeyword = reps.find(k => normKeyword(k) === normKeyword(keyword)) || keyword;
-  return c.html(renderRankPageHtml(keyword, rows, repKeyword, relatedKeywords(keyword, reps)));
+  const volume = await db.prepare(`SELECT pc,mobile,measured_at,is_under_ten FROM (
+    SELECT pc,mobile,measured_at,is_under_ten FROM keyword_volumes WHERE norm_keyword = ?
+    UNION ALL
+    SELECT json_extract(value,'$.lookup.volume.pc'),json_extract(value,'$.lookup.volume.mobile'),
+      json_extract(value,'$.cachedAt'),json_extract(value,'$.lookup.volume.isUnderTen')
+    FROM edge_cache WHERE cache_key = ? AND json_valid(value)
+      AND json_extract(value,'$.cachedAt') IS NOT NULL
+      AND json_extract(value,'$.lookup.volume.pc') IS NOT NULL
+      AND json_extract(value,'$.lookup.volume.mobile') IS NOT NULL
+  ) ORDER BY datetime(measured_at) DESC LIMIT 1`).bind(normalizeKeyword(keyword), 'keyword-volume:v1:' + normalizeKeyword(keyword)).first<StoredVolume>();
+  return c.html(renderRankPageHtml(keyword, rows, repKeyword, relatedKeywords(keyword, reps), volume));
   });
 });
 
@@ -1719,7 +1512,7 @@ app.get('/sitemap-cost.xml', (c) => edgeCached(c, SEO_EDGE_TTL, async () => {
 app.get('/sitemap.xml', async (c) => {
   const db = c.env.DB;
   return edgeCached(c, SEO_EDGE_TTL, async () => {
-    const keywords = db ? await eligibleRankKeywords(db) : [];
+    const summaries = db ? await eligibleRankKeywordSummaries(db) : [];
     const urls = [
       '  <url><loc>https://dongbiz.com/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>',
       '  <url><loc>https://dongbiz.com/guide</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>',
@@ -1727,8 +1520,8 @@ app.get('/sitemap.xml', async (c) => {
         `  <url><loc>https://dongbiz.com/guide/${encodeURIComponent(g.slug)}</loc><lastmod>${g.updated}</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>`
       ),
       '  <url><loc>https://dongbiz.com/rank</loc><changefreq>daily</changefreq><priority>0.8</priority></url>',
-      ...keywords.map(k =>
-        `  <url><loc>https://dongbiz.com/rank/${encodeURIComponent(k)}</loc><changefreq>weekly</changefreq><priority>0.6</priority></url>`
+      ...summaries.map(r =>
+        `  <url><loc>https://dongbiz.com/rank/${encodeURIComponent(r.keyword)}</loc><lastmod>${escapeHtml(r.last_at.replace(' ', 'T') + 'Z')}</lastmod><changefreq>weekly</changefreq><priority>0.6</priority></url>`
       ),
     ].join('\n');
     return sitemapResponse(urls);

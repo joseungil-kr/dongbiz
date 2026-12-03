@@ -251,8 +251,9 @@ test('public rank pages expose observation metadata and exclude non-relevance ro
   assert.match(source, /eligibleRankKeywordSummaries/);
   const summary = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'rank-public-summary.ts'), 'utf8');
   assert.match(summary, /COUNT\(DISTINCT place_id\)/);
-  assert.match(source, /마지막 표본/);
-  assert.match(source, /기록 출처/);
+  const observation = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'rank-observation.ts'), 'utf8');
+  assert.match(observation, /전체 관측 표본/);
+  assert.match(observation, /같은 출처/);
   assert.match(source, /WHERE keyword = \? AND rank IS NOT NULL/);
   assert.match(source, /sort_mode = 'popular' OR sort_mode IS NULL/);
   assert.match(source, /is_ad = 0 OR is_ad IS NULL/);
