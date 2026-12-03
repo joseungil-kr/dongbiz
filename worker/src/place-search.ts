@@ -111,8 +111,13 @@ const LIST_QUERY = `query getRestaurantsPcmap($input: PlaceListInput) {
 export async function fetchOrderedPage(keyword: string, start: number) {
   const body = JSON.stringify([{ operationName: 'getRestaurantsPcmap', query: LIST_QUERY,
     variables: { input: { query: keyword, start, display: 50, deviceType: 'pcmap', isPcmap: true } } }]);
+  // 네이버 봇가드는 이 POST에 Origin 헤더가 없으면 IP와 무관하게 즉시 429
+  // ("과도한 접근 요청으로 서비스 이용이 제한되었습니다")를 돌려준다. 같은 요청에 Origin만
+  // 붙이면 AWS·가정용 KT·LG U+ 세 망에서 모두 200 + 50곳이 내려왔다(2026-12-03 실측).
+  // Referer/Accept-Language는 이미 있으므로 Origin 한 줄이 빠진 것이 원인이었다.
   const raw = await naverHtml('https://pcmap-api.place.naver.com/graphql', 'rank-list',
-    { ...HEADERS, 'Content-Type': 'application/json', Referer: 'https://pcmap.place.naver.com/' }, false, body);
+    { ...HEADERS, 'Content-Type': 'application/json', Referer: 'https://pcmap.place.naver.com/',
+      Origin: 'https://pcmap.place.naver.com' }, false, body);
   let response: any;
   try { response = JSON.parse(raw); } catch { throw collectionFailure('PARSE_CHANGED', 'list-api-json'); }
   const result = Array.isArray(response) ? response[0] : response;

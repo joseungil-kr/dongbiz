@@ -176,7 +176,7 @@ test('rate-limited keyword reuses its latest successful map observation without 
   const request = () => new Request(`https://local/api/gap?placeId=${id}&keyword=${encodeURIComponent(keyword)}`);
   const first = await app.fetch(request(), { DB: cache }, ctx);
   assert.equal(first.status, 200, await first.text());
-  cache.values.delete(`v9:map-list:v2:place:${keyword}`);
+  for (const key of [...cache.values.keys()]) if (key.endsWith(`:map-list:v2:place:${keyword}`)) cache.values.delete(key);
   blocked = true;
   const second = await app.fetch(request(), { DB: cache }, ctx);
   const data = await second.json();
