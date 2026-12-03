@@ -40,3 +40,14 @@ ${recent.length>1?`<h2>동일 출처 관측의 변동</h2><p>${esc(fmt(recent[0]
 ${volume?`<h2>저장된 월간 검색량</h2><p>PC ${number(volume.pc)} · 모바일 ${number(volume.mobile)} · 측정 ${esc(fmt(volume.measured_at))} KST${volume.is_under_ten?' · 10 미만 값을 포함한 근삿값':''}. 순위 관측과 별도 시점의 검색광고 API 저장값입니다.</p>`:''}
 ${siblings.length?`<nav><h2>다른 관측</h2>${siblings.map(k=>`<a href="/rank/${encodeURIComponent(k)}">${esc(k)}</a>`).join(' · ')}</nav>`:''}</div>${footer}</body></html>`;
 }
+
+export function sitemapObservationDate(value: string): string | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(\.\d{1,3})?(Z|[+-]\d{2}:\d{2})?$/.exec(value);
+  if (!m) return null;
+  const [,y,mo,d,h,mi,se,,zone] = m;
+  const days = new Date(Date.UTC(Number(y), Number(mo), 0)).getUTCDate();
+  if (+mo < 1 || +mo > 12 || +d < 1 || +d > days || +h > 23 || +mi > 59 || +se > 59) return null;
+  if (zone && zone !== 'Z' && (+zone.slice(1,3)>23 || +zone.slice(4)>59)) return null;
+  const date = new Date(value.replace(' ','T') + (zone ? '' : 'Z'));
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
+}

@@ -1,4 +1,4 @@
-import { renderObservationPage, StoredVolume } from './rank-observation';
+import { sitemapObservationDate, renderObservationPage, StoredVolume } from './rank-observation';
 import { Hono } from 'hono';
 import { readRankPublicSummary, refreshRankPublicSummary, retryRankPublicSummary } from './rank-public-summary';
 import { COST_URLS, renderCostHub, renderCostPage } from './cost-pages';
@@ -1521,7 +1521,7 @@ app.get('/sitemap.xml', async (c) => {
       ),
       '  <url><loc>https://dongbiz.com/rank</loc><changefreq>daily</changefreq><priority>0.8</priority></url>',
       ...summaries.map(r =>
-        `  <url><loc>https://dongbiz.com/rank/${encodeURIComponent(r.keyword)}</loc><lastmod>${escapeHtml(r.last_at.replace(' ', 'T') + 'Z')}</lastmod><changefreq>weekly</changefreq><priority>0.6</priority></url>`
+        `  <url><loc>https://dongbiz.com/rank/${encodeURIComponent(r.keyword)}</loc>${sitemapObservationDate(r.last_at) ? `<lastmod>${sitemapObservationDate(r.last_at)}</lastmod>` : ''}<changefreq>weekly</changefreq><priority>0.6</priority></url>`
       ),
     ].join('\n');
     return sitemapResponse(urls);
