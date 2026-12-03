@@ -441,37 +441,60 @@ export async function getPlaceList(
   try { state = JSON.parse(html.slice(from, end)); }
   catch { throw collectionFailure('PARSE_CHANGED', 'list-json'); }
 
-  // ⚠️ §7.15 교훈: 표시 순서를 추측하지 않는다. 여기서는 객체 키 순서가 실제 순위와
-  // 일치함을 상위 6곳으로 실측 확인했으나, 권위 있는 순서 배열을 찾기 전까지
-  // **깊은 순위는 신뢰하지 말 것**. 광고(RestaurantAdSummary 등)는 순위에서 제외한다.
-  const items: PlaceListItem[] = [];
-  for (const value of Object.values(state)) {
-    if (!value || typeof value !== 'object') continue;
-    const type = (value as any).__typename;
-    if (typeof type !== 'string' || !('saveCount' in value || 'visitorReviewCount' in value)) continue;
-    const isAd = /Ad(Summary|Item)$/.test(type);
-    if (!(value as any).id || !(value as any).name) continue;
+  return parsePlaceListState(state, keyword, sort).businesses.slice(0, limit);
+}
 
-    items.push({
-      placeId: String((value as any).id),
-      name: (value as any).name,
-      category: (value as any).category ?? null,
-      rank: 0, // 아래에서 오가닉만 다시 매긴다
-      isAd,
-      saveCountRaw: (value as any).saveCount ?? null,
-      saveCountMin: parseSaveCount((value as any).saveCount),
-      visitorReviewCount: toInt((value as any).visitorReviewCount),
-      blogCafeReviewCount: toInt((value as any).blogCafeReviewCount),
-      totalReviewCount: toInt((value as any).totalReviewCount),
-      imageCount: toInt((value as any).imageCount),
-      hasBooking: (value as any).hasBooking ?? null,
-      hasTalktalk: (value as any).talktalkUrl ? true : false,
-      roadAddress: (value as any).roadAddress ?? null,
-    });
+/** A pcmap HTML list observation, never Apollo entity insertion order or live map rank. */
+export function parsePlaceListState(state: Record<string, any>, keyword: string, sort: SortMode = 'popular') {
+  const resolve = (value: any): any => {
+    const seen = new Set<string>();
+    while (value && typeof value === 'object' && '__ref' in value) {
+      if (typeof value.__ref !== 'string' || seen.has(value.__ref) || !state[value.__ref])
+        throw collectionFailure('PARSE_CHANGED', 'list-reference');
+      seen.add(value.__ref); value = state[value.__ref];
+    }
+    return value;
+  };
+  const normalize = (value: unknown) => typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
+  const matches: any[] = [];
+  for (const [key, value] of Object.entries(resolve(state.ROOT_QUERY) || {})) {
+    if (!key.startsWith('placeList(') || !key.endsWith(')')) continue;
+    let input: any;
+    try { input = JSON.parse(key.slice(10, -1)).input; } catch { continue; }
+    if (!input || (input.filterOpening != null && input.filterOpening !== false && input.filterOpening !== 'false')) continue;
+    if (normalize(input.query) !== normalize(keyword) || Number(input.start ?? 1) !== 1) continue;
+    if ((input.sortingOrder || 'popular') !== sort) continue;
+    matches.push(resolve(value));
   }
-
-  let organicRank = 0;
-  for (const item of items) if (!item.isAd) item.rank = ++organicRank;
-
-  return items.filter(i => !i.isAd).slice(0, limit);
+  if (matches.length !== 1) throw collectionFailure('PARSE_CHANGED', matches.length ? 'list-ambiguous' : 'list-order');
+  const selected = matches[0];
+  const rows = (container: any, optional = false): any[] => {
+    if (container == null && optional) return [];
+    const list = resolve(container);
+    const items = resolve(list?.items);
+    if (!Array.isArray(items)) throw collectionFailure('PARSE_CHANGED', 'list-items');
+    return items.map(resolve);
+  };
+  const convert = (value: any, isAd: boolean, rank: number): PlaceListItem => {
+    if (!value?.id || !value?.name) throw collectionFailure('PARSE_CHANGED', 'list-item');
+    return {
+      placeId: String(value.id), name: value.name, category: value.category ?? null, rank, isAd,
+      saveCountRaw: value.saveCount ?? null, saveCountMin: parseSaveCount(value.saveCount),
+      visitorReviewCount: toInt(value.visitorReviewCount), blogCafeReviewCount: toInt(value.blogCafeReviewCount),
+      totalReviewCount: toInt(value.totalReviewCount), imageCount: toInt(value.imageCount),
+      hasBooking: value.hasBooking ?? null, hasTalktalk: value.talktalkUrl ? true : false,
+      roadAddress: value.roadAddress ?? null,
+    };
+  };
+  const businesses: PlaceListItem[] = [], adBusinesses: PlaceListItem[] = [];
+  const ids = new Set<string>();
+  for (const row of rows(selected?.businesses)) {
+    const isAd = row?.isAd === true || /Ad(Summary|Item)$/.test(row?.__typename || '');
+    const item = convert(row, isAd, isAd ? 0 : businesses.length + 1);
+    if (isAd) { adBusinesses.push(item); continue; }
+    if (ids.has(item.placeId)) throw collectionFailure('PARSE_CHANGED', 'list-duplicate');
+    ids.add(item.placeId); businesses.push(item);
+  }
+  for (const row of rows(selected?.adBusinesses, true)) adBusinesses.push(convert(row, true, 0));
+  return { businesses, adBusinesses };
 }
