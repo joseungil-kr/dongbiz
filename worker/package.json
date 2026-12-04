@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "test:collection": "node tests/collection.cjs && node tests/search.cjs && node tests/failures.cjs",
+    "test:collection": "node tests/collection.cjs && node tests/search.cjs && node tests/failures.cjs && node tests/resolve-url.cjs",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy && node scripts/ping_indexnow.cjs"
   },
