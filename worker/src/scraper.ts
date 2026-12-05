@@ -79,35 +79,41 @@ export async function getOrganicRanking(keyword: string, limit = 14): Promise<st
   }
 }
 
-// includeFeed: 소식(/feed 탭) 조회 여부. 요청 1회가 늘어나므로 실제로 화면에 표시할
-// 내 매장 조회 시에만 true로 켠다. 경쟁사 스크랩(최대 10~14회)에는 굳이 켜지 않는다.
-export async function resolvePlaceId(queryOrId: string): Promise<string> {
-  // 1단계: 플레이스 ID 만능 식별
-  let placeId = queryOrId.toString().trim();
+// Parse only explicit place routes; numbers in search terms/directions are not IDs.
+function placeIdFromUrl(url: URL): string | undefined {
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.port) return;
+  let match: RegExpMatchArray | null = null;
+  if (url.hostname === 'm.place.naver.com') {
+    match = url.pathname.match(/^\/(?!(?:search|directions|route|entry|p|v5)(?:\/|$))[a-z][a-z0-9-]*\/([1-9]\d{6,11})(?:\/|$)/);
+  } else if (url.hostname === 'place.naver.com') {
+    match = url.pathname.match(/^\/place\/([1-9]\d{6,11})(?:\/|$)/);
+  } else if (url.hostname === 'map.naver.com') {
+    match = url.pathname.match(/^\/(?:place|(?:p|v5)\/(?:place|entry\/place|search\/[^/]+\/place))\/([1-9]\d{6,11})(?:\/|$)/);
+  }
+  return match?.[1];
+}
 
-  if (/^[1-9]\d{6,11}$/.test(placeId)) {
-    // 순수 ID
-  }
-  else if (placeId.includes('naver.me')) {
-    const shortUrl = new URL(/^https?:\/\//i.test(placeId) ? placeId : `https://${placeId}`);
-    if (shortUrl.hostname !== 'naver.me' || shortUrl.protocol !== 'https:') throw new Error('올바른 네이버 공유 주소를 입력해주세요.');
-    const location = await naverHtml(shortUrl.href, 'resolve-redirect', {}, true);
-    const locMatch = location.match(/place\/(\d+)/);
-    if (locMatch) {
-      placeId = locMatch[1];
-    } else {
-      throw new Error(`유효하지 않은 단축 URL입니다: ${queryOrId}`);
+export async function resolvePlaceId(queryOrId: string): Promise<string> {
+  let placeId = queryOrId.toString().trim();
+  if (/^[1-9]\d{6,11}$/.test(placeId)) return placeId;
+
+  // Bare naver.me links remain supported. Other URLs must include http(s).
+  const input = /^naver\.me\//i.test(placeId) ? 'https://' + placeId : placeId;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(input) || /^(?:\/\/|[^\s/]+\.[^\s/]+\/)/.test(input)) {
+    let url: URL;
+    try { url = new URL(input); }
+    catch { throw collectionFailure('PARSE_CHANGED', 'resolve-url'); }
+    const direct = placeIdFromUrl(url);
+    if (direct) return direct;
+    if (url.hostname !== 'naver.me' || url.protocol !== 'https:' || url.username || url.password || url.port) {
+      throw collectionFailure('PARSE_CHANGED', 'resolve-url');
     }
-  }
-  else if (placeId.includes('place/')) {
-    const urlMatch = placeId.match(/place\/(\d+)/);
-    if (urlMatch) {
-      placeId = urlMatch[1];
-    } else {
-      throw new Error(`올바른 플레이스 URL이 아닙니다: ${queryOrId}`);
-    }
-  }
-  else {
+    const location = await naverHtml(url.href, 'resolve-redirect', {}, true);
+    let redirected: string | undefined;
+    try { redirected = placeIdFromUrl(new URL(location)); } catch { /* unsupported redirect */ }
+    if (!redirected) throw collectionFailure('PARSE_CHANGED', 'resolve-redirect');
+    return redirected;
+  } else {
     const searchUrl = `https://search.naver.com/search.naver?where=nexearch&sm=top_hty&fbm=0&ie=utf8&query=${encodeURIComponent(placeId)}`;
     const searchHtml = await naverHtml(searchUrl, 'resolve', {
         'User-Agent': UA_DESKTOP,
@@ -126,6 +132,8 @@ export async function resolvePlaceId(queryOrId: string): Promise<string> {
   return placeId;
 }
 
+// includeFeed: 소식(/feed 탭) 조회 여부. 요청 1회가 늘어나므로 실제로 화면에 표시할
+// 내 매장 조회 시에만 true로 켠다. 경쟁사 스크랩(최대 10~14회)에는 굳이 켜지 않는다.
 export async function scrapeFullPlaceMetrics(queryOrId: string, includeFeed = false): Promise<any> {
   const placeId = await resolvePlaceId(queryOrId);
   // 2단계: 플레이스 상세 홈 HTML 패치

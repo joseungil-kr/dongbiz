@@ -2,11 +2,17 @@
 export type CollectionCode = 'RATE_LIMITED' | 'BLOCKED' | 'UPSTREAM_HTTP' | 'TIMEOUT' | 'NETWORK' | 'PARSE_CHANGED' | 'NOT_FOUND';
 export class CollectionError extends Error {
   constructor(public code: CollectionCode, public stage: string, public upstreamStatus?: number) {
+    const phase = stage === 'resolve-url' ? '네이버 장소 링크를 인식하는 단계'
+      : stage === 'resolve-redirect' ? '네이버 공유 링크를 확인하는 단계'
+      : stage === 'resolve' ? '네이버 검색 결과에서 장소를 확인하는 단계'
+      : stage.startsWith('detail') ? '네이버 장소 상세정보를 확인하는 단계'
+      : stage.startsWith('feed') ? '네이버 장소 소식을 확인하는 단계'
+      : '네이버 목록 정보를 확인하는 단계';
     super(code === 'NOT_FOUND'
-      ? '해당 플레이스 정보를 찾을 수 없습니다. 현재 네이버 지도 공유주소를 확인해 주세요.'
+      ? '네이버 응답에 해당 장소 정보가 없습니다. 잠시 후 다시 시도해 주세요.'
       : code === 'PARSE_CHANGED'
-      ? '네이버 응답에서 필요한 정보를 확인하지 못했습니다. 전화번호 또는 공유주소로 검색해 보시거나 잠시 후 다시 시도해주세요.'
-      : '네이버 정보 수집이 일시적으로 지연되고 있습니다. 잠시 후 다시 시도해주세요.');
+      ? phase + '에서 필요한 정보를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.'
+      : phase + '에서 일시적으로 수집이 지연되고 있습니다. 잠시 후 다시 시도해 주세요.');
     this.name = 'CollectionError';
   }
 }
