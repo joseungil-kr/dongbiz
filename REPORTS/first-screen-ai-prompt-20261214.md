@@ -5,8 +5,9 @@
 추가 지시: 첫 조회 값을 AI가 기억해 두고, 다음 조회부터 "기존 순위 OO위 → O위 상승한 OO위,
 영수증 리뷰 증가 O건이 원인으로 판단, 매일 추이 모니터링" 톤으로 보고.
 
-배포: `32f7018` (master) → Cloudflare Workers Builds 자동배포. 라이브 확인 완료.
+배포: `32f7018` → `f19a77a` (master) → Cloudflare Workers Builds 자동배포. 라이브 확인 완료.
 직전 배포 `2e6bcd2`(AI JSON API·llms.txt·결과 화면 카드) 위에 얹었다.
+(`a4cd93b`는 이 문서·스크린샷 커밋)
 
 ## 1. 첫 화면 UI
 
@@ -26,6 +27,8 @@
 
 1. `https://dongbiz.com/llms.txt` 를 먼저 읽고 규칙대로 조회
 2. `GET /api/ai/place?query={상호}` → `place_id` 확정 (후보 여럿이면 주소로 선택)
+   - 검색창 값이 전화번호뿐이면(API는 연락처를 저장하지 않음) AI가 상호를 먼저 물어보도록 프롬프트에 표시.
+     `lookupPlace`도 전화번호 형태를 `PHONE_NOT_SUPPORTED`(400)로 돌려주어 이름 LIKE 조회로 흘리지 않는다(DB 쿼리 0).
 3. `GET /api/ai/keywords` 로 공개 키워드 확인 → 목표 키워드가 없으면 사용자에게 확인
 4. `GET /api/ai/rank?keyword=&place_id=` → `place.rank`, `previousRank`·`change`, `sampledPlaces`, `observedAtKst`
 5. 매일 오전 9시 반복(사용자가 다른 주기를 말하면 그 주기), 처음이면 즉시 1회
@@ -64,11 +67,12 @@
 | 항목 | 결과 |
 | --- | --- |
 | `GET /` | 200, 첫 화면에 `#heroAiPromptBtn`/`AI용 프롬프트 복사` 노출 |
-| 버튼 클릭 | "복사했습니다" 0.1초 내 전환, 클립보드에 쓴 원문 확인(검색창 `백세보리밥` 반영) |
+| 버튼 클릭 | "복사했습니다" 0.1초 내 전환. 브라우저의 클립보드 readText 권한은 거부되어 직접 읽지는 못했고, writeText에 넘긴 원문(`dataset.prompt`)으로 내용 확인(검색창 `백세보리밥`/전화번호 반영 모두) |
 | `GET /llms.txt` | 200, `text/plain`, `max-age=3600`, 증감 필드·첫 화면 안내·보고 톤 반영 |
 | `GET /api/ai/keywords` | 200, `max-age=600` |
 | `GET /api/ai/place?query=백세보리밥` | 200, `max-age=600`, 후보 2곳 |
 | `GET /api/ai/place?query=없는가게…` | 404, `max-age=120` (negative) |
+| `GET /api/ai/place?query=0507-1342-1035` | 400 `PHONE_NOT_SUPPORTED`, 상호로 다시 묻는 힌트 |
 | `GET /api/ai/rank?keyword=안산 닭한마리 맛집&place_id=2058645213` | 200, `max-age=600` |
 | `GET /api/ai/rank?keyword=한번만` | 404 `NOT_PUBLIC`, `max-age=120` |
 
@@ -77,8 +81,8 @@
 `blogReviews 166` = previous 166 (`blogReviewsDelta 0`), 관측 2026-12-13 05:00 KST, 표본 38곳.
 이 배치의 `voteCount`·`photoCount`·`reviewScore` 컬럼은 수집 시 비어 있어 null로 내려간다(값을 만들지 않음).
 
-스크린샷: `REPORTS/first-screen-ai-prompt-20261214.png`
-(브라우저 캡처 원본 `browser/dongbiz-hero-ai-prompt-2026-12-14-155915.png`)
+스크린샷: `REPORTS/first-screen-ai-prompt-20261214.png`(최종 빌드, `browser/dongbiz-hero-ai-prompt-final-2026-12-14-160158.png`).
+첫 배포 캡처도 `browser/dongbiz-hero-ai-prompt-2026-12-14-155915.png`에 남아 있다.
 
 ## 6. 테스트
 
