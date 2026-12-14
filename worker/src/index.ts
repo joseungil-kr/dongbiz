@@ -1157,7 +1157,7 @@ app.get('/rank', async (c) => {
 <style>${RANK_PAGE_STYLE}</style></head><body>${siteNav('place')}<div class="wrap">
 <h1>키워드별 네이버 플레이스 순위 현황</h1>
 <p class="meta">관측이 2회 이상 누적된 키워드만 공개합니다. 총 ${keywords.length}개.</p>
-<p class="meta">AI 비서(피클·ChatGPT)에게 매일 순위를 맡기려면 <a href="/llms.txt" style="color:#2563EB;font-weight:600">dongbiz.com/llms.txt</a>를 읽히세요. 순위표 전체는 각 키워드의 <code>?format=json</code>으로도 받을 수 있습니다.</p>
+<p class="meta">AI 비서(피클·ChatGPT)에게 2일에 한 번 순위를 맡기려면 <a href="/llms.txt" style="color:#2563EB;font-weight:600">dongbiz.com/llms.txt</a>를 읽히세요. 순위표 전체는 각 키워드의 <code>?format=json</code>으로도 받을 수 있습니다.</p>
 <div class="kwlist">${items || '<span class="meta">아직 공개 가능한 키워드가 없습니다.</span>'}</div>
 <a class="cta" href="/">내 매장 순위 무료로 진단하기</a>
 </div>${siteFooter()}</body></html>`);

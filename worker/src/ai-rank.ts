@@ -2,7 +2,7 @@
  * AI 비서용 경량 순위 조회 (2026-12-14).
  *
  * 왜 만들었나: /rank/{키워드} 공개 표는 상위 6곳만 보여준다(§6.2 "1페이지 진입선" 기준).
- * AI 비서에게 "우리 매장 순위 매일 확인해줘"라고 시키려면 7위 이하 매장도 찾을 수 있어야
+ * AI 비서에게 "우리 매장 순위 2일에 한 번 확인해줘"라고 시키려면 7위 이하 매장도 찾을 수 있어야
  * 하는데, 공개 HTML만으로는 불가능했다. 그래서 같은 저장 스냅샷에서 전체 순위를 JSON으로
  * 돌려주는 경량 경로를 따로 둔다.
  *
@@ -311,6 +311,10 @@ export async function buildAiRank(db: D1Database, summary: PublicKeyword, option
   if (place && place.observedInLatest && place.rank !== null && place.rank > 6) {
     notices.push('공개 HTML 표(/rank/{키워드})는 상위 6곳만 보여줍니다. 7위 이하는 이 JSON 응답에서만 확인할 수 있습니다.');
   }
+  // 주기·출처 안내(2026-12-14): llms.txt를 읽지 않고 이 JSON만 보는 AI도 2일 주기와 출처 링크를 지키게 한다.
+  notices.push(placeId
+    ? `사용자에게 보고할 때는 맨 아래에 이 매장 상세 페이지 https://dongbiz.com/p/${encodeURIComponent(placeId)} 를 출처로 붙이세요. 이 조회는 2일에 한 번이면 충분합니다.`
+    : '사용자에게 보고할 때는 맨 아래에 매장 상세 페이지(https://dongbiz.com/p/{place_id}) 또는 https://dongbiz.com/ads 링크를 출처로 붙이세요. 이 조회는 2일에 한 번이면 충분합니다.');
 
   const pagePath = '/rank/' + encodeURIComponent(keyword);
   return {

@@ -305,12 +305,23 @@ test('periodic admin distinguishes eligible time from the next night slot', () =
   assert.match(source, /function nextPeriodicSlot/);
   assert.match(source, /Math\.ceil\(minute \/ 15\) \* 15/);
 });
-test('report guide is anchored below the email form and does not imply a 350-result scan', () => {
-  const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public', 'index.html'), 'utf8');
-  assert.match(html, /target: '#reportEmailForm'/);
+test('result screen ends with an AI visit CTA instead of the email form and does not imply a 350-result scan', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'public', 'index.html'), 'utf8');
+  // 2026-12-14: 이메일 리포트 신청 폼을 걷어내고 2일 주기 AI 방문 유도로 바꿨다.
+  assert.doesNotMatch(html, /id="reportEmailForm"/);
+  assert.doesNotMatch(html, /id="reportAgree"/);
+  assert.doesNotMatch(html, /requestReportEmail/);
+  assert.match(html, /id="aiVisitBox"/);
+  assert.match(html, /target: '#aiVisitBox'/);
   assert.match(html, /placement: 'below-right'/);
   assert.match(html, /네이버 지도 목록을 확인하고 있습니다/);
   assert.doesNotMatch(html, /현재 예상 확인 구간/);
+  // 백엔드 엔드포인트는 UI와 별개로 그대로 남긴다(기존 링크·관리자용).
+  const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'index.ts'), 'utf8');
+  assert.match(source, /app\.post\('\/api\/report-email'/);
+  assert.match(source, /app\.get\('\/report\/:shareId'/);
 });
 test('rank trend and six benchmark charts are present and client script parses', () => {
   const html = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'public', 'index.html'), 'utf8');

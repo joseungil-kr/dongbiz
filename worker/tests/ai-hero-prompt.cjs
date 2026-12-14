@@ -7,7 +7,9 @@
  *  2) 범용 프롬프트가 어떤 AI든 따라갈 수 있게 llms.txt → place → keywords → rank 순서를 안내한다.
  *  3) 검색창에 입력한 상호가 클릭 시점에 프롬프트에 들어가고, 비어 있으면 자리표시자가 들어간다.
  *  4) 복사 성공 시 버튼이 "복사했습니다"로 바뀌고, 실패하면 textarea fallback을 탄다.
- *  5) 첫 조회 기억 + 순위 변동·지표 증감 원인 분석 + "매일 모니터링" 보고 톤 지침이 프롬프트에 있다.
+ *  5) 첫 조회 기억 + 순위 변동·지표 증감 원인 분석 + "2일에 한 번(이틀마다)" 보고 톤 지침과
+ *     보고서 맨 아래 매장 상세(/p/{place_id})·컨설팅(/ads) 출처 링크 지침이 프롬프트에 있다.
+ *  6) 결과 화면 맨 아래는 이메일 신청 폼이 아니라 2일 주기 AI 방문 유도(aiVisitBox)다.
  *
  * jsdom 없이 index.html의 <script>에서 필요한 함수만 떼어 vm에서 실행한다(정적 페이지 계약 검사).
  */
@@ -81,7 +83,10 @@ function extractConstArray(name) {
     'place.rank', 'place.change', 'sampledPlaces', 'observedAtKst',
     '[내 매장 상호 또는 플레이스 번호]',
     '[목표 키워드]',
-    '매일 오전 9시',
+    '2일에 한 번',
+    '이틀마다',
+    'https://dongbiz.com/p/{place_id}',
+    'https://dongbiz.com/ads',
     '10분 캐시',
     '기존 순위',
     '영수증 리뷰',
@@ -103,12 +108,25 @@ function extractConstArray(name) {
   const phone = ctx.buildHeroAiPrompt('0507-1342-1035', '');
   assert.match(phone, /전화번호만 있음 — 이 번호의 매장 상호를 나에게 먼저 물어봐/, '전화번호만 있으면 상호를 묻게 한다');
 
-  // 3) 결과 화면 프롬프트도 같은 보고 톤·llms.txt 안내를 쓴다
+  // 3) 결과 화면 프롬프트도 같은 보고 톤·llms.txt·출처 링크 안내를 쓴다
   vm.runInContext([extractFunction('buildAiPrompt')].join('\n'), ctx);
   const resultPrompt = ctx.buildAiPrompt({ name: '백세보리밥', placeId: '2058645213' }, '안산 닭한마리 맛집');
-  for (const needle of ['llms.txt', '/api/ai/rank?keyword=', 'visitorReviewsDelta', 'blogReviewsDelta', '기존 순위', '모니터링', '10분 캐시']) {
+  for (const needle of ['llms.txt', '/api/ai/rank?keyword=', 'visitorReviewsDelta', 'blogReviewsDelta', '기존 순위', '모니터링', '10분 캐시', '이틀마다', 'https://dongbiz.com/p/{place_id}', 'https://dongbiz.com/ads']) {
     assert.ok(resultPrompt.includes(needle), '결과 화면 프롬프트에 ' + needle + ' 안내가 있어야 한다');
   }
+  assert.equal(/매일/.test(resultPrompt.replace('매일 볼 필요는 없어', '')), false, '결과 화면 프롬프트는 매일 조회를 시키지 않는다');
+
+  // 3-1) 결과 화면 맨 아래: 이메일 폼 대신 2일 주기 AI 방문 유도
+  assert.equal(html.includes('reportEmailForm'), false, '이메일 신청 폼은 UI에서 걷어낸다');
+  assert.match(html, /id="aiVisitBox"/, 'AI 방문 유도 블록이 그 자리를 대신한다');
+  assert.match(html, /function renderAiVisitCta\(my, keyword\)/, '블록은 진단 결과로 채운다');
+  assert.match(html, /renderAiVisitCta\(my, data\.isDirectCompare/, 'Gap 렌더링에서 호출한다');
+  assert.match(html, /이 순위, 2일에 한 번 AI 비서가 대신 확인합니다/, '2일 주기 제목');
+  assert.match(html, /onclick="copyAiPrompt\(this\)"/, '같은 프롬프트를 복사하는 버튼');
+  assert.match(html, /href="\/llms\.txt"/, 'llms.txt 링크');
+  assert.match(html, /dongbiz\.com\/p\/\$\{my\.placeId\}/, '매장 상세 페이지 링크');
+  assert.match(html, /AI 비서에게 이틀마다 순위 받아보기/, '상단 AI 카드도 이틀마다 문구');
+  assert.match(html, /어떤 AI든 붙여넣으면 2일에 한 번 순위를/, '첫 화면 안내도 2일에 한 번');
 
   // 4) 복사 동작 — 성공 피드백과 fallback
   let copied = null;
@@ -140,6 +158,9 @@ function extractConstArray(name) {
     typedReflected: '백세보리밥',
     copyFeedback: '복사했습니다',
     fallback: 'textarea+execCommand',
-    reportTone: '기존 순위 → 현재 순위 → 원인 지표 → 매일 모니터링',
+    reportTone: '기존 순위 → 현재 순위 → 원인 지표 → 2일에 한 번 모니터링',
+    cadence: '2일에 한 번(이틀마다)',
+    sourceLink: 'https://dongbiz.com/p/{place_id} 또는 /ads',
+    bottomCta: 'aiVisitBox (이메일 폼 제거)',
   }, null, 2));
 })().catch(err => { console.error(err); process.exitCode = 1; });

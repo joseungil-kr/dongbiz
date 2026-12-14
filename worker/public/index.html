@@ -175,7 +175,7 @@
           <i class="fa-regular fa-copy"></i> AI용 프롬프트 복사
         </button>
         <p class="text-[11px] text-slate-500 leading-relaxed">
-          피클·ChatGPT·Claude·Gemini 등 어떤 AI든 붙여넣으면 매일 순위를 확인해 줍니다
+          피클·ChatGPT·Claude·Gemini 등 어떤 AI든 붙여넣으면 2일에 한 번 순위를 확인해 줍니다
           <span class="text-slate-300">·</span>
           <a href="/llms.txt" target="_blank" rel="noopener" class="font-semibold text-slate-600 underline hover:text-blue-600">AI용 안내</a>
         </p>
@@ -287,7 +287,7 @@
         </div>
       </div>
 
-      <!-- AI 비서: 매일 순위 확인 프롬프트 (매장만 확인한 상태). 내용은 renderAiPrompt()가 채운다. -->
+      <!-- AI 비서: 2일에 한 번 순위 확인 프롬프트 (매장만 확인한 상태). 내용은 renderAiPrompt()가 채운다. -->
       <div id="aiDailyPromptBoxStep1" class="hidden mt-6 rounded-2xl border border-slate-700 bg-slate-900 p-5 text-white text-left"></div>
     </div>
 
@@ -384,7 +384,7 @@
         </div>
       </div>
 
-      <!-- AI 비서: 매일 순위 확인 프롬프트 (Gap 분석 후). 내용은 renderAiPrompt()가 채운다. -->
+      <!-- AI 비서: 2일에 한 번 순위 확인 프롬프트 (Gap 분석 후). 내용은 renderAiPrompt()가 채운다. -->
       <div id="aiDailyPromptBox" class="hidden mb-8 rounded-2xl border border-slate-700 bg-slate-900 p-5 text-white text-left"></div>
 
       <!-- 지표별 상위 업체 대비 불릿 차트 -->
@@ -447,32 +447,11 @@
         </div>
       </div>
 
-      <!-- 리포트 메일 신청 (§6.7). 기존 "연락처 보기 → tel:" CTA는 전환 0건이었다.
-           원인 둘: ① 상담하면 돈 낼까 하는 두려움 ② 내가 먼저 연락해야 하는 부담.
-           그래서 ①은 문구로, ②는 이메일 한 칸으로 없앤다. -->
-      <div id="reportRequestBox" class="mt-8 pt-8 border-t border-slate-200">
-        <div class="bg-blue-50/50 rounded-2xl p-6 border border-blue-100">
-          <h3 class="text-lg font-black text-slate-900 mb-1 text-center">항목별 개선 방법, 메일로 바로 보내드립니다</h3>
-          <p class="text-sm text-slate-600 mb-1 text-center">방금 보신 진단에 <b>무엇을 어떻게 고치면 되는지</b>를 항목마다 붙인 리포트입니다.</p>
-          <p class="text-xs text-slate-500 mb-4 text-center">이메일만 남기면 바로 발송됩니다. <b class="text-slate-700">전액 무료이고, 영업 전화도 드리지 않습니다.</b></p>
-
-          <form id="reportEmailForm" onsubmit="requestReportEmail(event)" class="max-w-md mx-auto">
-            <div class="flex flex-col sm:flex-row gap-2">
-              <input type="email" id="reportEmail" required placeholder="name@example.com" autocomplete="email"
-                class="flex-1 px-4 py-3.5 rounded-xl border-2 border-blue-200 bg-white text-base font-semibold text-slate-900 placeholder:text-slate-400 placeholder:font-normal focus:outline-none focus:ring-2 focus:ring-blue-600 transition" />
-              <button type="submit" id="reportEmailBtn"
-                class="px-6 py-3.5 bg-slate-900 hover:bg-slate-800 text-white font-bold text-base rounded-xl shadow-lg transition transform active:scale-95 whitespace-nowrap">
-                무료로 받기
-              </button>
-            </div>
-            <label class="flex items-start gap-2 mt-3 text-xs text-slate-500 cursor-pointer">
-              <input type="checkbox" id="reportAgree" required class="mt-0.5 accent-blue-600" />
-              <span>리포트 발송을 위한 이메일 수집에 동의합니다. 발송 목적 외에는 사용하지 않습니다.</span>
-            </label>
-            <p id="reportEmailMsg" class="hidden mt-3 text-sm font-bold text-center"></p>
-          </form>
-        </div>
-      </div>
+      <!-- AI 주기 방문 유도 (2026-12-14). 예전 "항목별 개선 방법, 메일로 바로 보내드립니다"
+           입력 폼(이메일 + 수집 동의 체크)을 걷어낸 자리다. 이메일을 받지 않고, 2일에 한 번
+           AI 비서가 순위·개선 항목을 추적하도록 유도한다(내용은 renderAiVisitCta()가 채운다).
+           /api/report-email 과 /report/:shareId 화면은 기존 링크·관리자용으로 서버에 그대로 둔다 — UI에서만 제거. -->
+      <div id="aiVisitBox" class="hidden mt-8 pt-8 border-t border-slate-200"></div>
 
       <div class="mt-8 flex flex-col items-center gap-2">
         <button onclick="shareCurrentPage()" class="text-base font-bold text-white bg-blue-600 hover:bg-blue-700 px-8 py-4 rounded-2xl shadow-lg shadow-blue-600/30 transition transform active:scale-95 flex items-center gap-2.5">
@@ -681,22 +660,22 @@
       return activeGuide;
     }
 
-    function showReportRequestGuide() {
+    function showAiVisitGuide() {
       reportGuideObserver?.disconnect();
-      const reportBox = document.getElementById('reportRequestBox');
-      if (!reportBox || reportBox.classList.contains('hidden')) return;
+      const visitBox = document.getElementById('aiVisitBox');
+      if (!visitBox || visitBox.classList.contains('hidden')) return;
       reportGuideObserver = new IntersectionObserver((entries, observer) => {
         if (!entries[0].isIntersecting) return;
         showGuide({
-          target: '#reportEmailForm',
+          target: '#aiVisitBox',
           pose: 'success',
           type: 'success',
           placement: 'below-right',
-          message: '이메일로 진단 보고서를 요청하세요. 항목별 개선 방법을 정리해 바로 보내드려요.'
+          message: '2일에 한 번이면 충분합니다. 이 프롬프트를 복사해 AI 비서에게 붙여넣으면 순위와 개선 항목을 이틀마다 확인해 드려요.'
         });
         observer.disconnect();
       }, { threshold: 0.45 });
-      reportGuideObserver.observe(reportBox);
+      reportGuideObserver.observe(visitBox);
     }
 
     window.addEventListener('resize', queueGuidePosition);
@@ -756,43 +735,6 @@
       anchor.insertAdjacentHTML('afterend', reportNoteHtml(key));
     }
     const bypassQS = bypassToken ? `&bypass=${encodeURIComponent(bypassToken)}` : '';
-
-    // 리포트 메일 신청 (§6.7). 진단 결과가 저장돼 있어야(shareId) 보낼 내용이 생긴다.
-    async function requestReportEmail(e) {
-      e.preventDefault();
-      const email = document.getElementById('reportEmail').value.trim();
-      const btn = document.getElementById('reportEmailBtn');
-      const msg = document.getElementById('reportEmailMsg');
-      const show = (text, ok) => {
-        msg.textContent = text;
-        msg.className = `mt-3 text-sm font-bold text-center ${ok ? 'text-blue-700' : 'text-rose-600'}`;
-      };
-
-      if (!currentShareId) { show('진단 결과를 먼저 불러와주세요.', false); return; }
-
-      btn.disabled = true;
-      btn.textContent = '보내는 중...';
-      try {
-        const res = await fetch('/api/report-email', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ shareId: currentShareId, email }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || '발송에 실패했습니다.');
-        // 발송이 실패해도 접수는 된 상태다(운영자에게 알림이 갔으므로 수동 발송 가능).
-        // 그때 "보내드렸습니다"라고 하면 거짓말이 되므로 문구를 나눈다.
-        document.getElementById('reportEmailForm').innerHTML = data.sent
-          ? `<p class="text-center text-base font-bold text-blue-700">📬 ${email} 로 보내드렸습니다.</p>
-             <p class="text-center text-xs text-slate-500 mt-2">몇 분 안에 도착합니다. 안 보이면 스팸함도 확인해주세요.</p>`
-          : `<p class="text-center text-base font-bold text-blue-700">✅ ${email} 로 접수됐습니다.</p>
-             <p class="text-center text-xs text-slate-500 mt-2">확인 후 순서대로 보내드리고 있습니다. 조금만 기다려주세요.</p>`;
-      } catch (err) {
-        show(err.message, false);
-        btn.disabled = false;
-        btn.textContent = '무료로 받기';
-      }
-    }
 
     // 공유하기: shareId가 있으면 크롤러용 OG 페이지(/share/:id)를, 없으면 홈 주소를 복사한다.
     async function shareCurrentPage() {
@@ -963,7 +905,7 @@
           document.getElementById('step2Result').classList.remove('hidden');
           document.getElementById('step2Result').scrollIntoView({ behavior: 'smooth' });
           showGuide({ target: '#defiSummary', pose: data.grade === 'A' ? 'success' : 'warning', type: data.grade === 'A' ? 'success' : 'warning', placement: 'bottom-right', message: data.grade === 'A' ? '주요 지표가 상위 업체와 비교해 양호해요.' : '우선 개선할 항목을 아래 지표에서 확인해 보세요.' });
-          showReportRequestGuide();
+          showAiVisitGuide();
           if (data.shareId) {
             currentShareId = data.shareId;
             window.history.pushState({}, '', `?shareId=${data.shareId}`);
@@ -1067,8 +1009,8 @@
       document.getElementById('compareRow')?.parentElement?.classList.add('hidden'); // 1:1 비교 토글 블록 전체
       document.querySelectorAll('[onclick="shareCurrentPage()"]').forEach(el => el.classList.add('hidden'));
 
-      // 리포트 화면에서는 신청 폼이 의미가 없다 — 이미 받아본 사람이 보는 문서다.
-      document.getElementById('reportRequestBox')?.classList.add('hidden');
+      // 결과 화면 맨 아래의 AI 주기 방문 유도 블록은 이미 받아본 사람이 보는 문서에서는 뜻이 없다.
+      document.getElementById('aiVisitBox')?.classList.add('hidden');
       // AI 프롬프트 카드는 매장 주인에게만 쓸모가 있다(공유받은 사람은 남의 매장이다).
       document.getElementById('aiDailyPromptBox')?.classList.add('hidden');
       document.getElementById('aiDailyPromptBoxStep1')?.classList.add('hidden');
@@ -1109,7 +1051,7 @@
       });
     }
 
-    // AI 비서(피클·ChatGPT)에게 "매일 우리 매장 순위"를 맡기는 프롬프트 (2026-12-14).
+    // AI 비서(피클·ChatGPT)에게 "2일에 한 번 우리 매장 순위"를 맡기는 프롬프트 (2026-12-14).
     // 서버 API(/api/ai/rank)가 관측 2회 이상 쌓인 키워드의 전체 순위표를 JSON으로 돌려주므로,
     // 프롬프트에는 방금 확인한 매장 ID·키워드·조회 URL만 넣으면 AI가 예약을 만들 수 있다.
     function aiRankApiUrl(my, keyword) {
@@ -1120,16 +1062,19 @@
     }
     // AI가 첫 조회 값을 기억해 두고, 다음 조회부터 순위 변동과 지표 증감을 함께 비교해
     // "기존 14위 → 2칸 상승한 12위, 영수증 리뷰 3건 증가가 원인으로 판단" 톤으로 보고하게 한다.
+    // 2026-12-14: 주기를 매일 → 2일에 한 번(이틀마다)으로 낮추고(D1·수집 부하 절반), 보고서 맨 아래에
+    // 매장 상세·컨설팅 링크를 출처로 붙이게 한다(사이트 직접 방문 유지).
     const AI_REPORT_STYLE = [
       '- 처음 조회면 place의 visitorReviews(방문자·영수증 리뷰), blogReviews(블로그 리뷰), photoCount(사진), voteCount(키워드 투표), reviewScore(평점)와 place.rank를 적어 두고 기억해 둬. 다음 조회 때 비교 기준이야.',
-      '- 매일 조회할 때마다 직전 기록과 비교해서 이 톤으로 보고해: "기존 순위 14위, 현재 순위 2위 상승한 12위입니다. 영수증 리뷰 증가 3건이 상승의 원인으로 판단됩니다. 매일 추이를 계속해서 모니터링하겠습니다."',
+      '- 2일에 한 번(이틀마다) 조회할 때마다 직전 기록과 비교해서 이 톤으로 보고해: "기존 순위 14위, 현재 순위 2위 상승한 12위입니다. 영수증 리뷰 증가 3건이 상승의 원인으로 판단됩니다. 이틀마다 추이를 계속해서 모니터링하겠습니다."',
       '  · 원인은 응답의 previousRank·change·visitorReviewsDelta·blogReviewsDelta·photoCountDelta·voteCountDelta를 근거로 판단하고, 확실하지 않으면 "추정"이라고 밝혀.',
-      '  · 순위가 그대로면 "기존 순위 12위, 현재 순위 12위로 변동 없습니다. 영수증 리뷰 증가 0건. 매일 추이를 계속해서 모니터링하겠습니다."처럼 한 줄로 알려 줘.',
+      '  · 순위가 그대로면 "기존 순위 12위, 현재 순위 12위로 변동 없습니다. 영수증 리뷰 증가 0건. 이틀마다 추이를 계속해서 모니터링하겠습니다."처럼 한 줄로 알려 줘.',
+      '- 보고서 맨 마지막 줄에는 항상 출처로 내 매장 상세 페이지 https://dongbiz.com/p/{place_id} 를 붙여 줘. 그 주소가 열리지 않거나 아직 상세 페이지가 없으면 https://dongbiz.com/ads (동네장사 광고·컨설팅 안내)를 대신 붙여.',
     ];
     function buildAiPrompt(my, keyword) {
       const kw = (keyword || '').trim();
       return [
-        '동네장사(dongbiz.com)에서 우리 매장 네이버 플레이스 순위를 매일 확인해 줘.',
+        '동네장사(dongbiz.com)에서 우리 매장 네이버 플레이스 순위를 2일에 한 번(이틀마다) 확인해 줘.',
         '- 먼저 https://dongbiz.com/llms.txt 를 읽고 거기 적힌 엔드포인트·필드 규칙대로 조회해.',
         `- 매장: ${my.name || '내 매장'} (네이버 플레이스 ID ${my.placeId})`,
         kw ? `- 키워드: ${kw}` : '- 키워드: 아래 조회 주소의 keyword에 매장 대표 키워드 하나를 넣어 줘',
@@ -1138,8 +1083,8 @@
         '- 전체 순위표는 ranking 배열에 있어(기본 50곳). 우리 매장이 표본에 없으면 place.note와 lastKnownRank를 그대로 알려 줘.',
         '- 응답이 ok:false면 code·error·hint를 알려 주고, 순위를 추측해서 만들지 마.',
         '- observedAtKst를 "언제 기준"인지 항상 같이 말해 줘. 이 값은 동네장사의 관측 스냅샷이라 네이버 실시간 순위와 다를 수 있어.',
-        '- 부하 예절: 한 번에 필요한 키워드만 조회하고 같은 요청을 연달아 반복하지 마(응답은 10분 캐시). /api/gap 같은 실시간 수집 API는 매일 조회에 쓰지 마.',
-        '- 처음이면 지금 한 번 조회해서 오늘 순위를 알려 줘.',
+        '- 부하 예절: 한 번에 필요한 키워드만 조회하고 같은 요청을 연달아 반복하지 마(응답은 10분 캐시). /api/gap 같은 실시간 수집 API는 주기 조회에 쓰지 마.',
+        '- 처음이면 지금 한 번 조회해서 오늘 순위를 알려 주고, 다음 확인은 2일 뒤로 예약해 줘.',
       ].join('\n');
     }
 
@@ -1157,7 +1102,7 @@
         : '[내 매장 상호 또는 플레이스 번호]';
       const kwLabel = kw || '[목표 키워드]';
       return [
-        '동네장사(dongbiz.com)에서 우리 매장 네이버 플레이스 순위를 주기적으로 확인해 줘.',
+        '동네장사(dongbiz.com)에서 우리 매장 네이버 플레이스 순위를 2일에 한 번(이틀마다) 확인해 줘.',
         '',
         '1) 준비: https://dongbiz.com/llms.txt 를 먼저 읽고 거기 적힌 엔드포인트·필드 규칙대로 조회해.',
         `2) 매장 찾기: GET https://dongbiz.com/api/ai/place?query={내 매장 상호} → 응답의 place_id를 사용해.`,
@@ -1171,8 +1116,8 @@
         '   - place.rank(현재 순위), place.previousRank·place.change(직전 관측 대비 변동), sampledPlaces(표본 수), observedAtKst(관측 시각)를 요약해 알려 줘.',
         ...AI_REPORT_STYLE,
         '   - 전체 순위표는 ranking 배열에 있어. 응답이 ok:false면 code·error·hint를 그대로 알려 주고 순위를 추측하지 마.',
-        '5) 주기: 이 조회를 매일 오전 9시에 반복해 줘(내가 다른 주기를 말하면 그 주기로). 처음이면 지금 한 번 조회해서 오늘 순위를 알려 줘.',
-        '6) 부하 예절: 한 번에 필요한 키워드만 조회하고 같은 요청을 연달아 반복하지 마(응답은 10분 캐시). /api/gap 같은 실시간 수집 API는 매일 조회에 쓰지 마.',
+        '5) 주기: 이 요청을 2일에 한 번 오전 9시~10시경 반복 확인하도록 예약해 줘(내가 다른 주기를 말하면 그 주기로). 매일 볼 필요는 없어. 처음이면 지금 한 번 조회해서 오늘 순위를 알려 줘.',
+        '6) 부하 예절: 한 번에 필요한 키워드만 조회하고 같은 요청을 연달아 반복하지 마(응답은 10분 캐시). /api/gap 같은 실시간 수집 API는 주기 조회에 쓰지 마.',
         '7) 표기: 이 순위는 동네장사가 네이버 공개 화면에서 수집한 관측 스냅샷이라 네이버 실시간 순위와 다를 수 있다는 점을 항상 같이 말해 줘.',
       ].filter(Boolean).join('\n');
     }
@@ -1187,9 +1132,9 @@
         <div class="flex items-start gap-3">
           <div class="w-9 h-9 shrink-0 rounded-xl bg-blue-600 flex items-center justify-center"><i class="fa-solid fa-robot text-sm"></i></div>
           <div class="min-w-0 flex-1">
-            <h4 class="text-sm font-black mb-1">AI 비서에게 매일 순위 받아보기</h4>
+            <h4 class="text-sm font-black mb-1">AI 비서에게 이틀마다 순위 받아보기</h4>
             <p class="text-xs text-slate-300 leading-relaxed mb-3">
-              ${kwLabel ? `<b class="text-white">${kwLabel}</b> 키워드에서 우리 매장 순위를` : '우리 매장 순위를'} 피클·ChatGPT가 매일 확인해서 알려줄 수 있습니다. 아래 프롬프트를 복사해 AI에게 붙여넣고 "매일 오전 9시에 확인" 예약을 만들게 하세요.
+              ${kwLabel ? `<b class="text-white">${kwLabel}</b> 키워드에서 우리 매장 순위를` : '우리 매장 순위를'} 피클·ChatGPT가 2일에 한 번 확인해서 알려줄 수 있습니다. 아래 프롬프트를 복사해 AI에게 붙여넣고 "2일에 한 번 오전 9시에 확인" 예약을 만들게 하세요.
             </p>
             <div class="flex flex-wrap items-center gap-2">
               <button type="button" onclick="copyAiPrompt(this)" class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition">
@@ -1199,8 +1144,45 @@
             </div>
             <p class="text-[11px] text-slate-400 mt-2 leading-relaxed">
               ${kwLabel ? '공개 표는 상위 6곳만 보여주지만, AI는 API로 전체 순위표에서 우리 매장 위치를 찾습니다.' : '2단계에서 키워드까지 확인하면 그 키워드가 프롬프트에 자동으로 들어갑니다.'}
-              관측이 2회 이상 쌓인 키워드부터 AI 조회가 열립니다.
+              관측이 2회 이상 쌓인 키워드부터 AI 조회가 열립니다. 보고서 맨 아래에는 매장 상세 페이지 링크가 출처로 붙습니다.
             </p>
+          </div>
+        </div>`;
+      box.classList.remove('hidden');
+    }
+    // 결과 화면 맨 아래 AI 주기 방문 유도 (2026-12-14). 예전 이메일 리포트 신청 폼을 걷어낸 자리로,
+    // 이메일을 받지 않고 2일에 한 번 순위·개선 항목을 추적하는 AI 예약으로 유도한다.
+    // 복사되는 프롬프트는 위 AI 카드와 같은 buildAiPrompt()를 그대로 써서 문구가 어긋나지 않는다.
+    function renderAiVisitCta(my, keyword) {
+      if (IS_REPORT) return; // 공유·리포트 문서에는 넣지 않는다(받은 사람이 매장 주인이 아니다).
+      const box = document.getElementById('aiVisitBox');
+      if (!box || !my) return;
+      const kwLabel = (keyword || '').trim();
+      box.dataset.prompt = buildAiPrompt(my, keyword);
+      const placeUrl = `https://dongbiz.com/p/${my.placeId}`;
+      box.innerHTML = `
+        <div class="bg-blue-50/60 rounded-2xl p-6 border border-blue-100 text-left">
+          <div class="flex items-start gap-3">
+            <div class="w-10 h-10 shrink-0 rounded-xl bg-slate-900 flex items-center justify-center"><i class="fa-solid fa-robot text-white text-sm"></i></div>
+            <div class="min-w-0 flex-1">
+              <h3 class="text-lg font-black text-slate-900 mb-1">이 순위, 2일에 한 번 AI 비서가 대신 확인합니다</h3>
+              <p class="text-sm text-slate-600 leading-relaxed mb-3">
+                이메일을 남기지 않아도 됩니다. 아래 프롬프트를 복사해 피클·ChatGPT·Claude에게 붙여넣으면 ${kwLabel ? `<b class="text-slate-900">${kwLabel}</b> 키워드에서 ` : ''}이틀마다 순위와 개선 항목을 확인해, 보고서 맨 아래에 <a href="${placeUrl}" target="_blank" rel="noopener" class="font-semibold text-blue-700 underline hover:text-blue-800">매장 상세 페이지</a> 링크를 출처로 붙여 알려 줍니다.
+              </p>
+              <ul class="text-xs text-slate-600 space-y-1 mb-4 leading-relaxed">
+                <li>· 처음 확인: 순위·영수증 리뷰·블로그 리뷰·사진 수를 적어 두고 다음 확인의 비교 기준으로 생깁니다.</li>
+                <li>· 그다음부터: 순위가 바뀌면 원인 지표와 함께, 그대로면 한 줄로 알려 줍니다.</li>
+                <li>· 보고서 맨 아래: <a href="${placeUrl}" target="_blank" rel="noopener" class="font-semibold text-blue-700 underline hover:text-blue-800">${placeUrl.replace('https://', '')}</a> 링크를 출처로 붙입니다.</li>
+              </ul>
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" onclick="copyAiPrompt(this)" class="inline-flex items-center px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl shadow-sm transition active:scale-95">
+                  <i class="fa-regular fa-copy mr-1.5"></i> AI용 프롬프트 복사
+                </button>
+                <a href="/llms.txt" target="_blank" rel="noopener" class="inline-flex items-center px-3 py-2.5 bg-white border border-slate-300 text-[11px] font-bold text-slate-700 rounded-xl hover:border-blue-400 hover:text-blue-700 transition">
+                  AI용 안내 보기 (dongbiz.com/llms.txt)
+                </a>
+              </div>
+            </div>
           </div>
         </div>`;
       box.classList.remove('hidden');
@@ -1889,6 +1871,8 @@
       // 방금 확인한 매장·키워드 그대로 AI 프롬프트를 만든다. 1:1 비교 모드는 검색 키워드가
       // 아니므로 프롬프트에 그 문자열을 넣지 않는다(넣으면 AI가 경쟁사 이름을 키워드로 조회한다).
       renderAiPrompt('aiDailyPromptBox', my, data.isDirectCompare ? '' : (data.targetKeyword || ''));
+      // 이메일 신청 폼을 걷어낸 자리에는 2일에 한 번 AI 주기 방문 유도를 놓는다(2026-12-14).
+      renderAiVisitCta(my, data.isDirectCompare ? '' : (data.targetKeyword || ''));
     }
   </script>
 </body>

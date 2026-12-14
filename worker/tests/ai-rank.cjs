@@ -260,9 +260,17 @@ const rankQ = (kw, extra = '') => '/api/ai/rank?keyword=' + encodeURIComponent(k
   assert.equal(llms.status, 200);
   assert.match(llms.headers.get('content-type'), /text\/plain/);
   const txt = await llms.text();
-  for (const needle of ['/api/ai/rank', '/api/ai/keywords', '/api/ai/place', 'place.rank', 'observedAtKst', '/rank/{키워드}', '?format=json']) {
+  for (const needle of ['/api/ai/rank', '/api/ai/keywords', '/api/ai/place', 'place.rank', 'observedAtKst', '/rank/{키워드}', '?format=json',
+    '2일에 한 번', '이틀마다', 'https://dongbiz.com/p/{place_id}', 'https://dongbiz.com/ads']) {
     assert.ok(txt.includes(needle), 'llms.txt에 ' + needle + ' 안내가 있어야 한다');
   }
+  // 2026-12-14: AI에게 매일 예약을 만들라고 안내하지 않는다(D1·수집 부하 절반).
+  assert.equal(/매일 .{0,6}(확인|순위|조회)/.test(txt), false, 'llms.txt는 매일 확인을 지시하지 않는다');
+  // JSON만 보는 AI도 2일 주기·출처 링크를 지키게 notices로도 알린다.
+  const withPlace = await (await get(rankQ(KW, '&place_id=' + MY_PLACE))).json();
+  assert.ok(withPlace.notices.some(n => /2일에 한 번/.test(n) && n.includes('https://dongbiz.com/p/' + MY_PLACE)), 'notices에 2일 주기·매장 상세 링크 안내');
+  const withoutPlace = await (await get(rankQ(KW))).json();
+  assert.ok(withoutPlace.notices.some(n => /2일에 한 번/.test(n) && n.includes('https://dongbiz.com/ads')), 'place_id 없는 호출에는 /ads 안내');
 
   // 13) 전체 스캔 금지 — 모든 rank_snapshots 쿼리가 keyword= 로 좁혀진 SEARCH여야 한다
   for (const p of plans) {
