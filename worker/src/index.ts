@@ -332,6 +332,44 @@ app.get('/api/place', async (c) => {
   }
 });
 
+// ── 사람 vs AI 요청 판별 (2026-12-14) ────────────────────────────────────────
+// /api/gap 한 경로를 사람(폰·PC 브라우저)과 AI 비서가 같이 쓴다. 텔레그램 알림에서 둘을
+// 구분해 보려고 요청 헤더만으로 판별한다 — 본문·DB·네이버 호출 추가 없음.
+//
+// 사람으로 인정하는 조건을 "브라우저 흔적이 있을 때"로 잡은 이유: 반대로 하면(AI 조건을
+// 하나라도 만족할 때만 AI) 실제 브라우저 fetch가 Accept: */* 라서 사람이 AI로 찍힌다.
+// 브라우저의 fetch/XHR에는 Referer(같은 사이트 URL)·Sec-Fetch-* 가 붙고 UA에 Mozilla/가 있다.
+// 그 셋 중 하나라도 있으면 사람으로 본다 — 카카오톡·인스타 인앱 브라우저는 Sec-Fetch가 없어도
+// Referer는 남기기 때문이다. 반대로 UA가 없거나 자동화 도구 UA면 곧바로 AI다.
+const AI_UA_PATTERN = /bot|crawler|spider|curl|wget|python|aiohttp|axios|node-fetch|undici|httpx|openai|chatgpt|gptbot|oai-searchbot|anthropic|claude|perplexity|pickle|muse|headless|playwright|puppeteer|scrapy|go-http-client|okhttp|java\/|libwww|postmanruntime|insomnia/i;
+
+export function isAiRequest(c: any): boolean {
+  try {
+    const url = new URL(c.req.url);
+    // (1) 요청이 스스로 AI라고 밝힌 경우(?source=ai 또는 ?client=ai).
+    for (const name of ['source', 'client']) {
+      const declared = (url.searchParams.get(name) || '').trim().toLowerCase();
+      if (declared === 'ai' || declared === 'agent' || declared === 'bot') return true;
+    }
+
+    // (2) UA가 없거나(스크립트) 자동화 도구 UA. 브라우저는 UA를 반드시 보낸다.
+    const ua = (c.req.header('user-agent') || '').trim();
+    if (!ua) return true;
+    if (AI_UA_PATTERN.test(ua)) return true;
+
+    // (3) 브라우저 흔적이 전혀 없으면 AI/자동화로 본다.
+    const referer = (c.req.header('referer') || '').toLowerCase();
+    const accept = (c.req.header('accept') || '').toLowerCase();
+    const secFetchSite = c.req.header('sec-fetch-site');
+    const looksLikeBrowser = /mozilla\//i.test(ua)
+      && (!!secFetchSite || referer.includes('dongbiz.com') || accept.includes('text/html'));
+    return !looksLikeBrowser;
+  } catch {
+    // 판별 실패로 진단을 막지 않는다. 알림만 '사람'으로 떨어진다.
+    return false;
+  }
+}
+
 // [2·3단계] 키워드 기반 Gap 분석 — 지도 목록 최대 350곳에서 위치 확인, 상위 경쟁사 지표 비교.
 // competitorId가 있으면(키워드 대신/추가로) 순위 자동수집을 건너뛰고 그 업체 1곳과 바로 비교한다
 // (경쟁사 직접 지목, §2 3단계 확정). 만능 리졸버(scrapeFullPlaceMetrics)를 그대로 재사용하므로
@@ -340,6 +378,10 @@ app.get('/api/gap', async (c) => {
   const placeId = c.req.query('placeId');
   const keyword = c.req.query('keyword')?.trim().replace(/\s+/g, ' ');
   const competitorQuery = c.req.query('competitorId');
+  // 알림에 사람/AI를 구분해 남긴다(2026-12-14). 요청 원문으로만 판단하므로 진단에는 영향이 없다.
+  const isAi = isAiRequest(c);
+  const actor = isAi ? 'AI' : '사람';
+  const actorIcon = isAi ? '🤖' : '👤';
   if (!placeId || (!keyword && !competitorQuery)) {
     return c.json({ error: 'placeId와 keyword(또는 competitorId)가 필요합니다.' }, 400);
   }
@@ -601,9 +643,10 @@ app.get('/api/gap', async (c) => {
 
     // 신규 진단 완료 알림 + 콜드콜 리스트 적재 (§8.2-A). 응답 지연 없이 백그라운드 처리.
     const bgTasks: Promise<any>[] = [
-      notify(c.env, `📊 [신규 진단] ${myStore.name} (${myStore.placeId})\n${competitorQuery ? '비교 대상' : '키워드'}: ${displayLabel}\n${competitorQuery ? '1:1 직접비교' : (myRank ? `수집 목록 위치: ${myRank} (${rankObservation?.source})` : `수집 ${ranking.length}곳 내 미발견`)} / 등급: ${grade}\n연락처: ${myStore.phone || '미등록'}`),
+      notify(c.env, `${actorIcon} [신규 진단 · ${actor}] ${myStore.name} (${myStore.placeId})\n${competitorQuery ? '비교 대상' : '키워드'}: ${displayLabel}\n${competitorQuery ? '1:1 직접비교' : (myRank ? `수집 목록 위치: ${myRank} (${rankObservation?.source})` : `수집 ${ranking.length}곳 내 미발견`)} / 등급: ${grade}\n연락처: ${myStore.phone || '미등록'}`),
       logDiagnosisToSheet(c.env, {
         timestamp: new Date().toISOString(),
+        source: isAi ? 'ai' : 'human', // 알림과 같은 기준 — 콜드콜 리스트에서 AI 유입을 걸러낸다
         placeName: myStore.name,
         placeId: myStore.placeId,
         phone: myStore.phone,
@@ -661,7 +704,7 @@ app.get('/api/gap', async (c) => {
     return c.json(responsePayload);
   } catch (err: any) {
     console.error('Gap 분석 중 오류:', err);
-    c.executionCtx.waitUntil(notify(c.env, `⚠️ [Gap 분석 실패] placeId="${placeId}" keyword="${keyword || competitorQuery}"\n${err.message || err}\n(네이버 구조 변경 또는 차단 가능성 — §7 확인 요망)`));
+    c.executionCtx.waitUntil(notify(c.env, `⚠️ [Gap 분석 실패 · ${actor}] placeId="${placeId}" keyword="${keyword || competitorQuery}"\n${err.message || err}\n(네이버 구조 변경 또는 차단 가능성 — §7 확인 요망)`));
     if (err instanceof CollectionError) return c.json({ error: err.message, code: err.code, stage: err.stage, upstreamStatus: err.upstreamStatus }, err.code === 'NOT_FOUND' ? 404 : 503);
     return c.json({ error: err.message || 'Gap 분석에 실패했습니다.' }, 500);
   }
@@ -1168,6 +1211,37 @@ app.get('/rank', async (c) => {
 // AI 비서용 공개 JSON (2026-12-14). /llms.txt가 이 엔드포인트들을 안내한다.
 // 설계 근거·D1 읽기 예산은 src/ai-rank.ts 주석 참고. 응답은 엣지 캐시 10분.
 // ─────────────────────────────────────────────────────────────────────────────
+// ── AI 조회 알림 (2026-12-14) ────────────────────────────────────────────────
+// "AI가 우리 매장을 언제 조회했는지"를 텔레그램으로 받고 싶다는 지시.
+// 호출부가 엣지 캐시 미스(= Worker가 실제로 DB를 읽은 순간)에만 부르므로 10분 캐시가 그대로
+// 도배 방지 장치가 된다. 같은 매장을 limit만 바꿔 부르는 경우까지 막으려고 중복 키를 따로 둔다.
+const AI_NOTIFY_DEDUPE_TTL = 600;
+
+function notifyAiLookup(c: any, dedupeKey: string, message: string): void {
+  const task = (async () => {
+    const key = `ainotify-v1:${dedupeKey}`;
+    try {
+      if (await cacheGet(c.env, key)) return; // 같은 조회가 10분 안에 또 왔다
+      await cachePut(c.env, key, { at: new Date().toISOString() }, AI_NOTIFY_DEDUPE_TTL);
+    } catch { /* 중복 방지가 실패해도 알림은 보낸다 */ }
+    await notify(c.env, message);
+  })();
+  try { c.executionCtx.waitUntil(task); } catch { console.error('AI 조회 알림 대기 등록 실패:', message); }
+}
+
+// 텔레그램 한 줄용 순위 표기. 표본에 있으면 "12위 (상승 2칸)", 표본 밖이면 마지막 저장 순위.
+function aiRankText(place: any): string {
+  if (!place) return '순위 미확인';
+  if (place.observedInLatest && place.rank != null) {
+    return `${place.rank}위${place.changeLabel ? ` (${place.changeLabel})` : ''}`;
+  }
+  if (place.lastKnownRank != null) return `최신 표본 밖 · 마지막 저장 ${place.lastKnownRank}위`;
+  return '표본에서 찾지 못함';
+}
+
+/** 알림을 보내는 조회 경로. /api/ai/rank 와 같은 응답을 주는 별칭(/api/rank)도 함께 본다. */
+const AI_RANK_ALERT_SCOPES = new Set(['api', 'alias']);
+
 function aiJson(c: any, payload: any, status = 200): Response {
   const res = c.json(payload, status);
   res.headers.set('Access-Control-Allow-Origin', '*');
@@ -1224,6 +1298,13 @@ async function aiRankResponse(
       }
       const payload = await buildAiRank(db, found, { limit, placeId, requested: keyword });
       if (!payload.ok) return aiJson(c, { ...payload, hint: `${payload.hint} ${AI_KEYWORDS_HINT}` }, 404);
+      // place_id가 지정된 실제 매장 조회만 알린다. 목록성 호출(place_id 없음)은 도배가 된다.
+      // 이 줄은 엣지 캐시 미스에서만 실행된다.
+      if (placeId && AI_RANK_ALERT_SCOPES.has(cacheScope)) {
+        const p: any = (payload as any).place || {};
+        notifyAiLookup(c, `rank:${placeId}:${keyword}`,
+          `🤖 [AI 순위 조회] ${p.name || '이름 미상 매장'} (${placeId})\n키워드: ${keyword}\n순위: ${aiRankText(p)}`);
+      }
       return aiJson(c, payload, 200);
     } catch (err: any) {
       console.error('AI 순위 조회 실패:', err);
@@ -1278,6 +1359,13 @@ app.get('/api/ai/place', async (c) => {
       const result = await lookupPlace(db, { placeId, query });
       if (!result.ok) {
         return aiJson(c, { ...result, keywordsUrl: 'https://dongbiz.com/api/ai/keywords' }, result.code === 'NOT_FOUND' ? 404 : 400);
+      }
+      // 상호(query)로 한 매장이 확정된 경우만 알린다 — 후보가 여러 곳인 추상 검색·ID 조회는 응답만.
+      // (lookupPlace는 상호 검색을 항상 kind:'candidates'로 돌려주므로 후보 1곳일 때가 "그 매장"이다.)
+      if (query && result.kind === 'candidates' && result.candidates.length === 1) {
+        const found = result.candidates[0];
+        notifyAiLookup(c, `place:${found.placeId}:${cleanKeyword(query)}`,
+          `🤖 [AI 매장 조회] ${found.name || '이름 미상 매장'} (${found.placeId})\n검색어: ${cleanKeyword(query)}`);
       }
       return aiJson(c, result, 200);
     } catch (err: any) {

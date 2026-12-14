@@ -82,6 +82,9 @@ function appendDiagnosisRow_(data) {
   var headers = [
     'timestamp', 'type', 'placeName', 'placeId', 'phone', 'category',
     'roadAddress', 'targetKeyword', 'myRank', 'grade', 'visitorReviews', 'shareId',
+    // 사람(브라우저) / AI 비서 유입 구분 — Worker가 source:'human'|'ai'로 보낸다(2026-12-14).
+    // 기존 시트에 이 열을 붙이려면 시트 첫 행에 'source' 머리글을 직접 추가하고 새 버전으로 배포할 것.
+    'source',
   ];
   if (sheet.getLastRow() === 0) sheet.appendRow(headers);
 
