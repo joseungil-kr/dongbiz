@@ -1,5 +1,7 @@
 import { sitemapObservationDate, renderObservationPage, StoredVolume } from './rank-observation';
 import { Hono } from 'hono';
+import { AI_EDGE_TTL, AI_RANK_DEFAULT_LIMIT, AI_RANK_MAX_LIMIT, buildAiRank, cleanKeyword, findPublicKeyword, lookupPlace, toIsoUtc, toKstLabel } from './ai-rank';
+import { LLMS_TXT } from './llms';
 import { readRankPublicSummary, refreshRankPublicSummary, retryRankPublicSummary } from './rank-public-summary';
 import { COST_URLS, renderCostHub, renderCostPage } from './cost-pages';
 import { cors } from 'hono/cors';
@@ -1150,11 +1152,138 @@ app.get('/rank', async (c) => {
 <style>${RANK_PAGE_STYLE}</style></head><body>${siteNav('place')}<div class="wrap">
 <h1>키워드별 네이버 플레이스 순위 현황</h1>
 <p class="meta">관측이 2회 이상 누적된 키워드만 공개합니다. 총 ${keywords.length}개.</p>
+<p class="meta">AI 비서(피클·ChatGPT)에게 매일 순위를 맡기려면 <a href="/llms.txt" style="color:#2563EB;font-weight:600">dongbiz.com/llms.txt</a>를 읽히세요. 순위표 전체는 각 키워드의 <code>?format=json</code>으로도 받을 수 있습니다.</p>
 <div class="kwlist">${items || '<span class="meta">아직 공개 가능한 키워드가 없습니다.</span>'}</div>
 <a class="cta" href="/">내 매장 순위 무료로 진단하기</a>
 </div>${siteFooter()}</body></html>`);
   });
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// AI 비서용 공개 JSON (2026-12-14). /llms.txt가 이 엔드포인트들을 안내한다.
+// 설계 근거·D1 읽기 예산은 src/ai-rank.ts 주석 참고. 응답은 엣지 캐시 10분.
+// ─────────────────────────────────────────────────────────────────────────────
+function aiJson(c: any, payload: any, status = 200): Response {
+  const res = c.json(payload, status);
+  res.headers.set('Access-Control-Allow-Origin', '*');
+  res.headers.set('X-Dongbiz-Data', 'self-observation-snapshot');
+  return res;
+}
+
+const AI_KEYWORDS_HINT = '공개 중인 키워드 목록은 https://dongbiz.com/api/ai/keywords 입니다.';
+
+async function aiRankResponse(
+  c: any,
+  keywordRaw: string | null | undefined,
+  placeRaw: string | null | undefined,
+  limitRaw: string | null | undefined,
+  cacheScope = 'api',
+) {
+  const db = c.env.DB;
+  if (!db) return aiJson(c, { ok: false, code: 'DB_ERROR', error: '데이터베이스가 연결되지 않았습니다.' }, 503);
+
+  const keyword = cleanKeyword(keywordRaw);
+  if (!keyword) {
+    return aiJson(c, {
+      ok: false, code: 'MISSING_KEYWORD',
+      error: 'keyword 파라미터가 필요합니다.',
+      hint: `예: https://dongbiz.com/api/ai/rank?keyword=${encodeURIComponent('안산 닭한마리 맛집')}&place_id=2058645213`,
+    }, 400);
+  }
+  if (keyword.length > 60) {
+    return aiJson(c, { ok: false, code: 'INVALID_KEYWORD', error: 'keyword는 60자 이내로 보내주세요.' }, 400);
+  }
+
+  const placeId = cleanKeyword(placeRaw);
+  if (placeId && !/^[1-9]\d{5,11}$/.test(placeId)) {
+    return aiJson(c, { ok: false, code: 'INVALID_PLACE_ID', error: 'place_id는 네이버 플레이스 숫자 ID입니다.', hint: '예: place_id=2058645213' }, 400);
+  }
+
+  const limitNum = Number(limitRaw);
+  const limit = Number.isFinite(limitNum) && limitNum > 0 ? Math.min(Math.floor(limitNum), AI_RANK_MAX_LIMIT) : AI_RANK_DEFAULT_LIMIT;
+  const cacheVersion = `${cacheScope}:${keyword.replace(/\s+/g, '')}:${placeId}:${limit}`;
+
+  return edgeCached(c, AI_EDGE_TTL, async () => {
+    try {
+      const summaries = await eligibleRankKeywordSummaries(db);
+      const found = await findPublicKeyword(db, keyword, summaries as any);
+      if (!found) {
+        return aiJson(c, {
+          ok: false, code: 'NOT_PUBLIC',
+          error: `"${keyword}"는 아직 공개되지 않았습니다(관측 2회 이상 누적 필요).`,
+          hint: `동네장사 홈(https://dongbiz.com/)에서 이 키워드로 진단을 한 번 실행하면 관측이 쌓입니다. ${AI_KEYWORDS_HINT}`,
+        }, 404);
+      }
+      const payload = await buildAiRank(db, found, { limit, placeId, requested: keyword });
+      if (!payload.ok) return aiJson(c, { ...payload, hint: `${payload.hint} ${AI_KEYWORDS_HINT}` }, 404);
+      return aiJson(c, payload, 200);
+    } catch (err: any) {
+      console.error('AI 순위 조회 실패:', err);
+      return aiJson(c, { ok: false, code: 'DB_ERROR', error: '순위 데이터를 읽지 못했습니다. 잠시 뒤 다시 시도해 주세요.' }, 500);
+    }
+  }, cacheVersion);
+}
+
+app.get('/api/ai/rank', (c) => aiRankResponse(c, c.req.query('keyword'), c.req.query('place_id') || c.req.query('placeId'), c.req.query('limit'), 'api'));
+// /api/rank 는 같은 응답의 짧은 별칭이다(문서·프롬프트에서 어느 쪽을 써도 된다).
+app.get('/api/rank', (c) => aiRankResponse(c, c.req.query('keyword'), c.req.query('place_id') || c.req.query('placeId'), c.req.query('limit'), 'alias'));
+
+// AI가 "어떤 키워드를 조회할 수 있나"를 먼저 확인하는 목록. rank_public_summary(수십 행)만 읽는다.
+app.get('/api/ai/keywords', async (c) => {
+  const db = c.env.DB;
+  if (!db) return aiJson(c, { ok: false, code: 'DB_ERROR', error: '데이터베이스가 연결되지 않았습니다.' }, 503);
+  return edgeCached(c, AI_EDGE_TTL, async () => {
+    try {
+      const summaries = await eligibleRankKeywordSummaries(db);
+      const keywords = (summaries as any[]).map(r => ({
+        keyword: r.keyword,
+        observations: Number(r.obs),
+        places: Number(r.places),
+        lastObservedAt: toIsoUtc(r.last_at),
+        lastObservedAtKst: toKstLabel(r.last_at),
+        rankApi: 'https://dongbiz.com/api/ai/rank?keyword=' + encodeURIComponent(r.keyword),
+      }));
+      return aiJson(c, {
+        ok: true,
+        count: keywords.length,
+        keywords,
+        notices: [
+          '관측 2회 이상 누적된 키워드만 공개합니다.',
+          '순위는 동네장사 자체 관측 스냅샷이며 네이버 실시간 순위가 아닙니다.',
+        ],
+      });
+    } catch (err: any) {
+      console.error('AI 키워드 목록 실패:', err);
+      return aiJson(c, { ok: false, code: 'DB_ERROR', error: '키워드 목록을 읽지 못했습니다.' }, 500);
+    }
+  }, 'ai-keywords');
+});
+
+// 상호 → 플레이스 ID 해석. 네이버를 새로 긁지 않고 저장된 places·search_histories만 읽는다.
+app.get('/api/ai/place', async (c) => {
+  const db = c.env.DB;
+  if (!db) return aiJson(c, { ok: false, code: 'DB_ERROR', error: '데이터베이스가 연결되지 않았습니다.' }, 503);
+  const placeId = c.req.query('place_id') || c.req.query('placeId') || null;
+  const query = c.req.query('query') || null;
+  return edgeCached(c, AI_EDGE_TTL, async () => {
+    try {
+      const result = await lookupPlace(db, { placeId, query });
+      if (!result.ok) {
+        return aiJson(c, { ...result, keywordsUrl: 'https://dongbiz.com/api/ai/keywords' }, result.code === 'NOT_FOUND' ? 404 : 400);
+      }
+      return aiJson(c, result, 200);
+    } catch (err: any) {
+      console.error('AI 매장 조회 실패:', err);
+      return aiJson(c, { ok: false, code: 'DB_ERROR', error: '매장 정보를 읽지 못했습니다.' }, 500);
+    }
+  }, `ai-place:${placeId || ''}:${(query || '').replace(/\s+/g, '')}`);
+});
+
+// AI 에이전트용 사이트 안내(llms.txt 규격). 본문은 src/llms.ts.
+app.get('/llms.txt', (c) => c.body(LLMS_TXT, 200, {
+  'content-type': 'text/plain; charset=utf-8',
+  'cache-control': 'public, max-age=3600',
+}));
 
 // 형제 링크용 관련 키워드 선정(사양 §1.7 횡 연결). 허브에서만 링크되면 페이지가 늘수록
 // 허브 한 곳에 링크가 몰려 개별 링크 가치가 희석된다. 글자 2-gram이 많이 겹치는 순으로
@@ -1207,7 +1336,14 @@ function renderRankPageHtml(keyword: string, rows: any[], repKeyword: string, si
 app.get('/rank/:keyword', async (c) => {
   const db = c.env.DB;
   if (!db) return c.text('DB 미설정', 500);
-  const keyword = decodeURIComponent(c.req.param('keyword'));
+  let keyword: string;
+  try { keyword = decodeURIComponent(c.req.param('keyword')); } catch { keyword = c.req.param('keyword'); }
+
+  // AI 비서용: 같은 URL에 ?format=json 을 붙이면 순위표 전체를 위 /api/ai/rank와 같은 JSON으로 준다.
+  // (?accept=application/json 은 브라우저 주소창 실수를 막기 위해 받지 않는다.)
+  if (c.req.query('format') === 'json') {
+    return aiRankResponse(c, keyword, c.req.query('place_id'), c.req.query('limit'), 'rank-json');
+  }
 
   return edgeCached(c, SEO_EDGE_TTL, async () => {
   const { results } = await db.prepare(`

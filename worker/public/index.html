@@ -272,6 +272,9 @@
           </div>
         </div>
       </div>
+
+      <!-- AI 비서: 매일 순위 확인 프롬프트 (매장만 확인한 상태). 내용은 renderAiPrompt()가 채운다. -->
+      <div id="aiDailyPromptBoxStep1" class="hidden mt-6 rounded-2xl border border-slate-700 bg-slate-900 p-5 text-white text-left"></div>
     </div>
 
     <!-- [2단계] 키워드 입력 -->
@@ -366,6 +369,9 @@
           </div>
         </div>
       </div>
+
+      <!-- AI 비서: 매일 순위 확인 프롬프트 (Gap 분석 후). 내용은 renderAiPrompt()가 채운다. -->
+      <div id="aiDailyPromptBox" class="hidden mb-8 rounded-2xl border border-slate-700 bg-slate-900 p-5 text-white text-left"></div>
 
       <!-- 지표별 상위 업체 대비 불릿 차트 -->
       <h3 id="boundaryTitle" class="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
@@ -1049,6 +1055,9 @@
 
       // 리포트 화면에서는 신청 폼이 의미가 없다 — 이미 받아본 사람이 보는 문서다.
       document.getElementById('reportRequestBox')?.classList.add('hidden');
+      // AI 프롬프트 카드는 매장 주인에게만 쓸모가 있다(공유받은 사람은 남의 매장이다).
+      document.getElementById('aiDailyPromptBox')?.classList.add('hidden');
+      document.getElementById('aiDailyPromptBoxStep1')?.classList.add('hidden');
 
       const printBtn = document.createElement('button');
       printBtn.textContent = '🖨️ 인쇄 / PDF로 저장';
@@ -1058,10 +1067,10 @@
       document.body.appendChild(printBtn);
     }
 
-    // 업종 기반 키워드 추천 칩 (하드코딩 업종 분기 없음 — 카테고리 텍스트 그대로 조합만)
-    function renderKeywordChips(my) {
-      const wrap = document.getElementById('keywordChips');
-      wrap.innerHTML = '';
+    // 업종 기반 키워드 추천 칩 후보. 렌더링과 AI 프롬프트가 같은 후보를 써야 화면과
+    // 복사한 프롬프트의 키워드가 어긋나지 않는다.
+    function keywordChipsFor(my) {
+      if (!my) return [];
       const parts = (my.roadAddress || '').split(' ');
       const city = parts.length >= 2 ? parts[1] : (parts[0] || '');
       const cat = (my.category || '').split(',')[0].trim();
@@ -1070,13 +1079,98 @@
       const district = parts.find(p => /구$/.test(p));
       if (city && district && cat) chips.push(`${city} ${district} ${cat}`);
       for (const word of (my.keywordList || []).slice(0, 2)) if (city && word) chips.push(`${city} ${word}`);
-      [...new Set(chips)].slice(0, 3).forEach(chip => {
+      return [...new Set(chips)].slice(0, 3);
+    }
+
+    // 업종 기반 키워드 추천 칩 (하드코딩 업종 분기 없음 — 카테고리 텍스트 그대로 조합만)
+    function renderKeywordChips(my) {
+      const wrap = document.getElementById('keywordChips');
+      wrap.innerHTML = '';
+      keywordChipsFor(my).forEach(chip => {
         const btn = document.createElement('button');
         btn.className = 'text-xs font-semibold bg-slate-100 hover:bg-blue-100 hover:text-blue-700 text-slate-600 px-3 py-1.5 rounded-full transition';
         btn.innerText = chip;
         btn.onclick = () => { document.getElementById('keywordInput').value = chip; };
         wrap.appendChild(btn);
       });
+    }
+
+    // AI 비서(피클·ChatGPT)에게 "매일 우리 매장 순위"를 맡기는 프롬프트 (2026-12-14).
+    // 서버 API(/api/ai/rank)가 관측 2회 이상 쌓인 키워드의 전체 순위표를 JSON으로 돌려주므로,
+    // 프롬프트에는 방금 확인한 매장 ID·키워드·조회 URL만 넣으면 AI가 예약을 만들 수 있다.
+    function aiRankApiUrl(my, keyword) {
+      const params = new URLSearchParams();
+      params.set('keyword', (keyword || '').trim());
+      if (my && my.placeId) params.set('place_id', my.placeId);
+      return `${location.origin}/api/ai/rank?${params.toString()}`;
+    }
+    function buildAiPrompt(my, keyword) {
+      const kw = (keyword || '').trim();
+      return [
+        '동네장사(dongbiz.com)에서 우리 매장 네이버 플레이스 순위를 매일 확인해 줘.',
+        `- 매장: ${my.name || '내 매장'} (네이버 플레이스 ID ${my.placeId})`,
+        kw ? `- 키워드: ${kw}` : '- 키워드: 아래 조회 주소의 keyword에 매장 대표 키워드 하나를 넣어 줘',
+        `- 조회: ${aiRankApiUrl(my, kw)}`,
+        '- 응답의 place.rank가 우리 순위야. place.change로 직전 관측 대비 변동을 함께 알려 줘.',
+        '- 전체 순위표는 ranking 배열에 있어(기본 50곳). 우리 매장이 표본에 없으면 place.note와 lastKnownRank를 그대로 알려 줘.',
+        '- 응답이 ok:false면 code·error·hint를 알려 주고, 순위를 추측해서 만들지 마.',
+        '- observedAtKst를 "언제 기준"인지 항상 같이 말해 줘. 이 값은 동네장사의 관측 스냅샷이라 네이버 실시간 순위와 다를 수 있어.',
+        '- 매일 오전 9시에 확인해서 순위가 바뀌면 알려 주고, 그대로면 한 줄로만 알려 줘.',
+        '- 처음이면 지금 한 번 조회해서 오늘 순위를 알려 줘.',
+      ].join('\n');
+    }
+    function renderAiPrompt(boxId, my, keyword) {
+      if (IS_REPORT) return; // 공유·리포트 문서에는 넣지 않는다(받은 사람이 매장 주인이 아니다).
+      const box = document.getElementById(boxId);
+      if (!box || !my) return;
+      const prompt = buildAiPrompt(my, keyword);
+      box.dataset.prompt = prompt;
+      const kwLabel = (keyword || '').trim();
+      box.innerHTML = `
+        <div class="flex items-start gap-3">
+          <div class="w-9 h-9 shrink-0 rounded-xl bg-blue-600 flex items-center justify-center"><i class="fa-solid fa-robot text-sm"></i></div>
+          <div class="min-w-0 flex-1">
+            <h4 class="text-sm font-black mb-1">AI 비서에게 매일 순위 받아보기</h4>
+            <p class="text-xs text-slate-300 leading-relaxed mb-3">
+              ${kwLabel ? `<b class="text-white">${kwLabel}</b> 키워드에서 우리 매장 순위를` : '우리 매장 순위를'} 피클·ChatGPT가 매일 확인해서 알려줄 수 있습니다. 아래 프롬프트를 복사해 AI에게 붙여넣고 "매일 오전 9시에 확인" 예약을 만들게 하세요.
+            </p>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="copyAiPrompt(this)" class="px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition">
+                <i class="fa-regular fa-copy mr-1"></i> AI 비서 프롬프트 복사
+              </button>
+              <a href="/llms.txt" target="_blank" rel="noopener" class="text-[11px] text-slate-300 underline hover:text-white">AI용 안내 보기</a>
+            </div>
+            <p class="text-[11px] text-slate-400 mt-2 leading-relaxed">
+              ${kwLabel ? '공개 표는 상위 6곳만 보여주지만, AI는 API로 전체 순위표에서 우리 매장 위치를 찾습니다.' : '2단계에서 키워드까지 확인하면 그 키워드가 프롬프트에 자동으로 들어갑니다.'}
+              관측이 2회 이상 쌓인 키워드부터 AI 조회가 열립니다.
+            </p>
+          </div>
+        </div>`;
+      box.classList.remove('hidden');
+    }
+    async function copyAiPrompt(btn) {
+      const host = btn.closest('[data-prompt]');
+      const text = host?.dataset.prompt;
+      if (!text) return;
+      const original = btn.innerHTML;
+      const done = () => {
+        btn.innerHTML = '<i class="fa-solid fa-check mr-1"></i> 복사했습니다';
+        setTimeout(() => { btn.innerHTML = original; }, 2000);
+      };
+      try {
+        await navigator.clipboard.writeText(text);
+        done();
+      } catch (err) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand('copy'); done(); } catch (e) { prompt('아래 프롬프트를 복사하세요:', text); }
+        ta.remove();
+      }
     }
 
     // 2단계 카드가 실제로 화면에 들어왔을 때 한 번만 맥박 애니메이션 재생.
@@ -1214,6 +1308,9 @@
         }
       }
       if (IS_ADMIN_REPORT) renderReportVolumes();
+
+      // 매장만 확인한 상태에서도 AI 프롬프트를 보여준다(키워드 칸은 추천 칩 1번으로 미리 채움).
+      renderAiPrompt('aiDailyPromptBoxStep1', my, keywordChipsFor(my)[0] || '');
     }
 
     // 관리자 리포트 전용 월간 검색량 표 (§6.5.9). 고객 화면에는 이 데이터가 아예 안 내려간다.
@@ -1717,6 +1814,10 @@
         freshBadge.innerText = '위험 🔴';
         freshIcon.className = 'fa-solid fa-traffic-light text-rose-500';
       }
+
+      // 방금 확인한 매장·키워드 그대로 AI 프롬프트를 만든다. 1:1 비교 모드는 검색 키워드가
+      // 아니므로 프롬프트에 그 문자열을 넣지 않는다(넣으면 AI가 경쟁사 이름을 키워드로 조회한다).
+      renderAiPrompt('aiDailyPromptBox', my, data.isDirectCompare ? '' : (data.targetKeyword || ''));
     }
   </script>
 </body>
