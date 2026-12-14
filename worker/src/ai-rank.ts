@@ -43,7 +43,17 @@ export type AiRankRow = {
   reviewScore: number | null;
   previousRank: number | null;
   change: number | null;
-  changeLabel: string;
+  changeLabel: string | null;
+  // 직전 관측 배치와 비교한 지표 증감 (2026-12-14 추가). 두 배치를 이미 IN (?,?)로 읽으므로
+  // 추가 쿼리 없이 같은 행에서 계산한다. 둘 중 하나가 null이면 delta도 null.
+  previousVisitorReviews: number | null;
+  visitorReviewsDelta: number | null;
+  previousBlogReviews: number | null;
+  blogReviewsDelta: number | null;
+  previousPhotoCount: number | null;
+  photoCountDelta: number | null;
+  previousVoteCount: number | null;
+  voteCountDelta: number | null;
 };
 
 export type AiPlaceRank = {
@@ -61,6 +71,14 @@ export type AiPlaceRank = {
   voteCount: number | null;
   photoCount: number | null;
   reviewScore: number | null;
+  previousVisitorReviews: number | null;
+  visitorReviewsDelta: number | null;
+  previousBlogReviews: number | null;
+  blogReviewsDelta: number | null;
+  previousPhotoCount: number | null;
+  photoCountDelta: number | null;
+  previousVoteCount: number | null;
+  voteCountDelta: number | null;
   note?: string;
 };
 
@@ -138,6 +156,10 @@ type SnapshotRow = {
 
 const num = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v));
 
+/** 직전 배치 값과 현재 값의 차이. 한쪽이라도 없으면 null(0으로 속이지 않는다). */
+const delta = (now: number | null, before: number | null): number | null =>
+  now === null || before === null ? null : now - before;
+
 /** 같은 배치에서 같은 업체가 두 줄 들어간 경우(과거 중복 수집) 상위 순위 하나만 남긴다. */
 function dedupe(rows: SnapshotRow[]): SnapshotRow[] {
   const seen = new Set<string>();
@@ -175,11 +197,30 @@ export async function buildAiRank(db: D1Database, summary: PublicKeyword, option
   const all = (results || []) as SnapshotRow[];
   const latestRows = dedupe(all.filter(r => r.collected_at === latestAt));
   const previousRows = previousAt ? dedupe(all.filter(r => r.collected_at === previousAt)) : [];
-  const prevRank = new Map<string, number>();
-  for (const r of previousRows) if (r.rank !== null) prevRank.set(r.place_id, Number(r.rank));
+  // 직전 배치 행을 통째로 들고 있어야 순위뿐 아니라 지표 증감도 추가 쿼리 없이 계산된다.
+  const prevByPlace = new Map<string, SnapshotRow>();
+  for (const r of previousRows) prevByPlace.set(r.place_id, r);
+
+  function metricCompare(row: SnapshotRow, prevRow: SnapshotRow | null) {
+    const prevVisitor = prevRow ? num(prevRow.visitor_reviews) : null;
+    const prevBlog = prevRow ? num(prevRow.blog_reviews) : null;
+    const prevPhoto = prevRow ? num(prevRow.photo_count) : null;
+    const prevVote = prevRow ? num(prevRow.vote_count) : null;
+    return {
+      previousVisitorReviews: prevVisitor,
+      visitorReviewsDelta: delta(num(row.visitor_reviews), prevVisitor),
+      previousBlogReviews: prevBlog,
+      blogReviewsDelta: delta(num(row.blog_reviews), prevBlog),
+      previousPhotoCount: prevPhoto,
+      photoCountDelta: delta(num(row.photo_count), prevPhoto),
+      previousVoteCount: prevVote,
+      voteCountDelta: delta(num(row.vote_count), prevVote),
+    };
+  }
 
   const ranking: AiRankRow[] = latestRows.slice(0, limit).map(r => {
-    const prev = prevRank.has(r.place_id) ? prevRank.get(r.place_id)! : null;
+    const prevRow = prevByPlace.get(r.place_id) || null;
+    const prev = prevRow && prevRow.rank !== null ? Number(prevRow.rank) : null;
     const change = prev === null ? null : prev - Number(r.rank);
     return {
       rank: Number(r.rank),
@@ -193,6 +234,7 @@ export async function buildAiRank(db: D1Database, summary: PublicKeyword, option
       previousRank: prev,
       change,
       changeLabel: changeLabelOf(change, prev),
+      ...metricCompare(r, prevRow),
     };
   });
 
@@ -200,7 +242,8 @@ export async function buildAiRank(db: D1Database, summary: PublicKeyword, option
   if (placeId) {
     const mine = latestRows.find(r => r.place_id === placeId);
     if (mine) {
-      const prev = prevRank.has(placeId) ? prevRank.get(placeId)! : null;
+      const prevRow = prevByPlace.get(placeId) || null;
+      const prev = prevRow && prevRow.rank !== null ? Number(prevRow.rank) : null;
       const change = prev === null ? null : prev - Number(mine.rank);
       place = {
         placeId,
@@ -217,6 +260,7 @@ export async function buildAiRank(db: D1Database, summary: PublicKeyword, option
         voteCount: num(mine.vote_count),
         photoCount: num(mine.photo_count),
         reviewScore: num(mine.review_score),
+        ...metricCompare(mine, prevRow),
       };
     } else {
       // 최신 배치 밖이면 이 키워드에서 마지막으로 저장된 순위 1건만 확인한다(시계열 아님).
@@ -225,7 +269,8 @@ export async function buildAiRank(db: D1Database, summary: PublicKeyword, option
         WHERE keyword = ? AND place_id = ? AND ${ELIGIBLE}
         ORDER BY collected_at DESC LIMIT 1
       `).bind(keyword, placeId).first<{ rank: number | null; place_name: string | null; collected_at: string }>();
-      const prev = prevRank.has(placeId) ? prevRank.get(placeId)! : null;
+      const prevRow = prevByPlace.get(placeId) || null;
+      const prev = prevRow && prevRow.rank !== null ? Number(prevRow.rank) : null;
       place = {
         placeId,
         name: last?.place_name || null,
@@ -241,6 +286,14 @@ export async function buildAiRank(db: D1Database, summary: PublicKeyword, option
         voteCount: null,
         photoCount: null,
         reviewScore: null,
+        previousVisitorReviews: null,
+        visitorReviewsDelta: null,
+        previousBlogReviews: null,
+        blogReviewsDelta: null,
+        previousPhotoCount: null,
+        photoCountDelta: null,
+        previousVoteCount: null,
+        voteCountDelta: null,
         note: last
           ? `이번 최신 관측(${toKstLabel(latestAt)})의 표본 ${latestRows.length}곳에는 없습니다. 마지막으로 저장된 순위는 ${toKstLabel(last.collected_at)} 기준 ${Number(last.rank)}위입니다.`
           : `이 키워드의 저장된 관측에서 이 매장을 찾지 못했습니다. 매장 ID나 키워드 표기를 확인하세요.`,

@@ -29,7 +29,7 @@ export const LLMS_TXT = `# 동네장사 (https://dongbiz.com/)
   - \`observedAt\`(ISO 8601 UTC) · \`observedAtKst\`(예: \`2026-12-13 14:00 KST\`) · \`previousObservedAt\`(직전 관측)
   - \`observationCount\`(이 키워드의 누적 관측 횟수) · \`sampledPlaces\`(이번 배치 표본 수) · \`returnedPlaces\` · \`rankRange\`
   - \`place\`: 내 매장. \`rank\`, \`previousRank\`, \`change\`(양수면 상승), \`changeLabel\`(예: \`상승 2칸\`), \`observedInLatest\`(이번 배치 포함 여부), \`lastKnownRank\`·\`lastKnownObservedAt\`(이번 배치에 없을 때 마지막 저장 순위), \`visitorReviews\`, \`blogReviews\`, \`voteCount\`, \`photoCount\`, \`reviewScore\`, \`note\`
-  - \`ranking\`: \`[{rank, placeId, name, visitorReviews, blogReviews, voteCount, photoCount, reviewScore, previousRank, change, changeLabel}]\`
+  - \`place\`의 증감 필드(직전 관측 배치와 자동 비교): \`previousVisitorReviews\`, \`visitorReviewsDelta\`, \`previousBlogReviews\`, \`blogReviewsDelta\`, \`previousPhotoCount\`, \`photoCountDelta\`, \`previousVoteCount\`, \`voteCountDelta\`. 둘 중 하나가 null이면 delta도 null입니다(0으로 채우지 않음).\n  - \`ranking\`: \`[{rank, placeId, name, visitorReviews, blogReviews, voteCount, photoCount, reviewScore, previousRank, change, changeLabel, previousVisitorReviews, visitorReviewsDelta, previousBlogReviews, blogReviewsDelta, previousPhotoCount, photoCountDelta, previousVoteCount, voteCountDelta}]\`
   - \`pageUrl\`(사람이 보는 페이지) · \`apiUrl\` · \`notices\`
 - 실패 응답도 JSON입니다: \`{ok:false, code, error, hint}\` — \`MISSING_KEYWORD\`·\`INVALID_KEYWORD\`·\`INVALID_PLACE_ID\`(400), \`NOT_PUBLIC\`/\`NO_OBSERVATION\`(404, 아직 관측 2회 미만이거나 저장 없음), \`DB_ERROR\`(500).
 - 같은 요청은 10분 캐시됩니다. 연달아 반복 호출하지 마세요.
@@ -46,7 +46,7 @@ export const LLMS_TXT = `# 동네장사 (https://dongbiz.com/)
 - 네이버를 새로 긁지 않으므로 저장된 적 없는 매장은 나오지 않습니다. 그때는 매장 주인이 https://dongbiz.com/ 에서 한 번 진단하면 저장됩니다.
 
 ## 사람이 보는 페이지
-- \`https://dongbiz.com/\` — 내 매장 무료 진단(Gap 분석). 결과 화면에 "AI 비서에게 매일 순위 받아보기(프롬프트 복사)" 버튼이 있습니다.
+- \`https://dongbiz.com/\` — 내 매장 무료 진단(Gap 분석). 첫 화면 무료진단 검색창 아래와 결과 화면에 "AI용 프롬프트 복사" 버튼이 있습니다. 진단 전에도 어떤 AI에든 붙여넣어 매일 순위 확인을 맡길 수 있습니다.
 - \`https://dongbiz.com/rank\` — 키워드별 관측 목록
 - \`https://dongbiz.com/rank/{키워드}\` — 상위 6곳 관측 표. \`?format=json\`을 붙이면 위 1번과 같은 JSON을 돌려줍니다.
 - \`https://dongbiz.com/keyword-volume\` — 네이버 키워드 월간 검색량 도구
@@ -70,6 +70,9 @@ export const LLMS_TXT = `# 동네장사 (https://dongbiz.com/)
 - 응답이 ok:false면 code·error·hint를 알려 주고, 순위를 추측해서 만들지 마.
 - observedAtKst를 "언제 기준"인지 항상 같이 말해 줘. 이 값은 동네장사의 관측 스냅샷이라 네이버 실시간 순위와 다를 수 있어.
 - 매일 오전 9시에 확인해서 순위가 바뀌면 알려 주고, 그대로면 한 줄로만 알려 줘.
+- 처음 조회면 place의 visitorReviews·blogReviews·photoCount·voteCount·reviewScore와 rank를 적어 두고 기억해 둬. 다음 조회 때 비교 기준이야.
+- 매일 조회할 때마다 직전 기록과 비교해서 이 톤으로 보고해: "기존 순위 14위, 현재 순위 2위 상승한 12위입니다. 영수증 리뷰 증가 3건이 상승의 원인으로 판단됩니다. 매일 추이를 계속해서 모니터링하겠습니다."
+- 원인은 previousRank·change·visitorReviewsDelta·blogReviewsDelta·photoCountDelta·voteCountDelta를 근거로 판단하고, 확실하지 않으면 "추정"이라고 밝혀.
 \`\`\`
 
 ## 호출 예절

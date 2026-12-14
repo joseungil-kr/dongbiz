@@ -1072,7 +1072,7 @@ const SEO_EDGE_TTL = 300;
  * (Cache-Control 헤더만으로는 부족) 명시적으로 put/match 한다. 쿼리스트링은 키에서 뺀다 —
  * 같은 페이지가 ?utm=... 같은 파라미터로 쪼개져 캐시가 비는 것을 막는다.
  */
-async function edgeCached(c: any, ttl: number, render: () => Promise<Response>, cacheVersion = ''): Promise<Response> {
+async function edgeCached(c: any, ttl: number, render: () => Promise<Response>, cacheVersion = '', negativeTtl = 0): Promise<Response> {
   const url = new URL(c.req.url);
   const cache = typeof caches !== 'undefined' ? (caches as any).default : null;
   const key = new Request(url.origin + url.pathname + (cacheVersion ? `?v=${cacheVersion}` : ''), { method: 'GET' });
@@ -1083,9 +1083,14 @@ async function edgeCached(c: any, ttl: number, render: () => Promise<Response>, 
     } catch { /* 캐시 조회 실패는 그냥 원본 렌더로 넘어간다 */ }
   }
   const res = await render();
-  if (!res || !res.ok) return res; // 오류 페이지는 캐시하지 않는다.
+  if (!res) return res;
+  // 5xx는 캐시하지 않는다. AI 엔드포인트의 404(공개 전·미저장 매장)는 negativeTtl을 준 경우에만
+  // 짧게 캐시해, 같은 오타·미공개 키워드를 반복 호출하는 AI가 D1을 계속 두드리지 않게 한다.
+  const cacheNegative = res.status === 404 && negativeTtl > 0;
+  if (!res.ok && !cacheNegative) return res;
+  const effectiveTtl = res.ok ? ttl : negativeTtl;
   const out = new Response(res.body, res);
-  out.headers.set('Cache-Control', `public, max-age=${ttl}, s-maxage=${ttl}`);
+  out.headers.set('Cache-Control', `public, max-age=${effectiveTtl}, s-maxage=${effectiveTtl}`);
   if (cache) {
     try { c.executionCtx?.waitUntil(cache.put(key, out.clone())); } catch { /* noop */ }
   }
@@ -1171,6 +1176,9 @@ function aiJson(c: any, payload: any, status = 200): Response {
 }
 
 const AI_KEYWORDS_HINT = '공개 중인 키워드 목록은 https://dongbiz.com/api/ai/keywords 입니다.';
+// AI 엔드포인트의 404(공개 전·미저장)를 2분만 캐시한다. 오타·미공개 키워드를 반복 호출하는
+// 에이전트가 D1을 매번 읽지 않게 하면서, 새로 진단한 매장·키워드는 2분 안에 열린다.
+const AI_NEGATIVE_TTL = 120;
 
 async function aiRankResponse(
   c: any,
@@ -1221,7 +1229,7 @@ async function aiRankResponse(
       console.error('AI 순위 조회 실패:', err);
       return aiJson(c, { ok: false, code: 'DB_ERROR', error: '순위 데이터를 읽지 못했습니다. 잠시 뒤 다시 시도해 주세요.' }, 500);
     }
-  }, cacheVersion);
+  }, cacheVersion, AI_NEGATIVE_TTL);
 }
 
 app.get('/api/ai/rank', (c) => aiRankResponse(c, c.req.query('keyword'), c.req.query('place_id') || c.req.query('placeId'), c.req.query('limit'), 'api'));
@@ -1276,7 +1284,7 @@ app.get('/api/ai/place', async (c) => {
       console.error('AI 매장 조회 실패:', err);
       return aiJson(c, { ok: false, code: 'DB_ERROR', error: '매장 정보를 읽지 못했습니다.' }, 500);
     }
-  }, `ai-place:${placeId || ''}:${(query || '').replace(/\s+/g, '')}`);
+  }, `ai-place:${placeId || ''}:${(query || '').replace(/\s+/g, '')}`, AI_NEGATIVE_TTL);
 });
 
 // AI 에이전트용 사이트 안내(llms.txt 규격). 본문은 src/llms.ts.

@@ -43,8 +43,8 @@ function snap(keyword, at, placeId, name, rank, opts = {}) {
 // 최신 배치 38곳, 직전 배치 8곳. 내 매장은 14위 → 12위로 상승.
 for (let i = 1; i <= 38; i++) { if (i === 12) continue; snap(KW, LAST, String(5000 + i), '최신가게' + i, i); }
 for (let i = 1; i <= 8; i++) snap(KW, PREV, String(5000 + i), '직전가게' + i, i);
-// 내 매장(공개 표 6곳 밖): 직전 14위 → 최신 12위
-snap(KW, PREV, MY_PLACE, '백세보리밥 닭한마리', 14);
+// 내 매장(공개 표 6곳 밖): 직전 14위 → 최신 12위, 영수증 리뷰 150→170(+20), 블로그 20→31(+11)
+snap(KW, PREV, MY_PLACE, '백세보리밥 닭한마리', 14, { visitor: 150, blog: 20 });
 snap(KW, LAST, MY_PLACE, '백세보리밥 닭한마리', 12, { visitor: 170, blog: 31 });
 // 최신 배치에는 없고 직전 배치에만 있던 매장
 snap(KW, PREV, '7777777', '사라진가게', 3);
@@ -137,6 +137,20 @@ const rankQ = (kw, extra = '') => '/api/ai/rank?keyword=' + encodeURIComponent(k
   assert.equal(body.place.observedInLatest, true);
   assert.equal(body.place.lastKnownRank, 12);
   assert.equal(body.place.visitorReviews, 170);
+  // 직전 배치와 비교한 지표 증감 — 두 배치를 이미 읽은 행에서 계산(추가 쿼리 없음)
+  assert.equal(body.place.previousVisitorReviews, 150);
+  assert.equal(body.place.visitorReviewsDelta, 20);
+  assert.equal(body.place.previousBlogReviews, 20);
+  assert.equal(body.place.blogReviewsDelta, 11);
+  assert.equal(body.place.previousPhotoCount, 70, '직전 사진 수(rank 14 × 5)');
+  assert.equal(body.place.photoCountDelta, -10);
+  assert.equal(mine.previousVisitorReviews, 150);
+  assert.equal(mine.visitorReviewsDelta, 20);
+  assert.equal(mine.blogReviewsDelta, 11);
+  // 직전 배치에 없던 매장은 delta를 0으로 꾸미지 않고 null로 둔다
+  const fresh = body.ranking.find(r => r.placeId === '5010');
+  assert.equal(fresh.previousVisitorReviews, null);
+  assert.equal(fresh.visitorReviewsDelta, null);
   assert.ok(body.ranking.every((r, i) => i === 0 || r.rank >= body.ranking[i - 1].rank), '순위 오름차순');
   assert.ok(body.notices.some(n => /상위 6곳/.test(n)), '6곳 밖은 JSON에서만 보인다는 안내');
 
@@ -154,6 +168,7 @@ const rankQ = (kw, extra = '') => '/api/ai/rank?keyword=' + encodeURIComponent(k
   assert.equal(body.place.observedInLatest, false);
   assert.equal(body.place.previousRank, 3);
   assert.equal(body.place.lastKnownRank, 3);
+  assert.equal(body.place.visitorReviewsDelta, null, '최신 배치에 없으면 증감을 만들지 않는다');
   assert.match(body.place.note, /이번 최신 관측/);
 
   // 4) 저장된 적 없는 매장
@@ -175,7 +190,11 @@ const rankQ = (kw, extra = '') => '/api/ai/rank?keyword=' + encodeURIComponent(k
     assert.equal(b.ok, false);
     assert.equal(b.code, 'NOT_PUBLIC');
     assert.match(b.hint, /api\/ai\/keywords/);
+    // 반복 호출 보호: 공개 전 404는 2분만 캐시(400·500보다 짧고, 새 키워드는 곧 열린다)
+    assert.match(r.headers.get('cache-control') || '', /max-age=120/);
   }
+  // 400(파라미터 오류)에는 캐시 헤더를 붙이지 않는다
+  assert.equal((await get('/api/ai/rank')).headers.get('cache-control'), null);
 
   // 7) 파라미터 검증
   assert.equal((await get('/api/ai/rank')).status, 400);
