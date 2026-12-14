@@ -1150,7 +1150,11 @@
     function buildHeroAiPrompt(storeText, keywordText) {
       const store = (storeText || '').trim();
       const kw = (keywordText || '').trim();
-      const storeLabel = store || '[내 매장 상호 또는 플레이스 번호]';
+      // 전화번호는 API가 저장하지 않으므로, 번호만 있으면 AI가 상호를 먼저 물어보게 표시한다.
+      const looksPhone = /^[0-9+()\-\s]{7,}$/.test(store);
+      const storeLabel = store
+        ? (looksPhone ? `${store} (전화번호만 있음 — 이 번호의 매장 상호를 나에게 먼저 물어봐)` : store)
+        : '[내 매장 상호 또는 플레이스 번호]';
       const kwLabel = kw || '[목표 키워드]';
       return [
         '동네장사(dongbiz.com)에서 우리 매장 네이버 플레이스 순위를 주기적으로 확인해 줘.',
@@ -1158,7 +1162,8 @@
         '1) 준비: https://dongbiz.com/llms.txt 를 먼저 읽고 거기 적힌 엔드포인트·필드 규칙대로 조회해.',
         `2) 매장 찾기: GET https://dongbiz.com/api/ai/place?query={내 매장 상호} → 응답의 place_id를 사용해.`,
         `   - 내 매장: ${storeLabel}`,
-        '   - 내 상호를 모르면 먼저 나에게 물어봐. 후보(candidates)가 여럿이면 주소를 보고 내 매장을 골라 줘.',
+        '   - 이 API는 상호·플레이스 번호로만 찾고 전화번호는 저장하지 않아. 상호를 모르거나 전화번호만 있으면 나에게 먼저 물어봐.',
+        '   - 후보(candidates)가 여럿이면 주소를 보고 내 매장을 골라 줘. NOT_FOUND면 동네장사에서 한 번 진단해야 저장된다고 알려 줘.',
         '3) 키워드: GET https://dongbiz.com/api/ai/keywords 로 지금 조회 가능한 키워드를 확인해.',
         `   - 내가 원하는 키워드: ${kwLabel}`,
         '   - 목록에 없으면 목록에서 내 업종·지역에 맞는 키워드를 골라 나에게 먼저 확인해 줘.',

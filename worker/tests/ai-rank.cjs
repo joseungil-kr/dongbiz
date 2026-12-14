@@ -229,6 +229,12 @@ const rankQ = (kw, extra = '') => '/api/ai/rank?keyword=' + encodeURIComponent(k
   body = await (await get('/api/ai/place?query=' + encodeURIComponent('없는상호'))).json();
   assert.equal(body.ok, false);
   assert.equal(body.code, 'NOT_FOUND');
+  // 전화번호는 저장하지 않는다 — 이름 LIKE로 흘리지 않고 상호를 물어보게 한다
+  let phoneRes = await get('/api/ai/place?query=' + encodeURIComponent('0507-1342-1035'));
+  assert.equal(phoneRes.status, 400);
+  body = await phoneRes.json();
+  assert.equal(body.code, 'PHONE_NOT_SUPPORTED');
+  assert.match(body.hint, /상호/);
   assert.equal((await get('/api/ai/place')).status, 400);
 
   // 10) /rank/{kw}?format=json == /api/ai/rank

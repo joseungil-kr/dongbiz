@@ -86,6 +86,7 @@ function extractConstArray(name) {
     '기존 순위',
     '영수증 리뷰',
     '모니터링',
+    '전화번호는 저장하지 않아',
   ]) {
     assert.ok(blank.includes(needle), '범용 프롬프트에 ' + needle + ' 안내가 있어야 한다');
   }
@@ -98,6 +99,9 @@ function extractConstArray(name) {
   assert.ok(typed.includes('백세보리밥'), '검색창에 입력한 상호가 프롬프트에 들어간다');
   assert.ok(typed.includes('안산 닭한마리 맛집'), '키워드 입력도 반영된다');
   assert.equal(typed.includes('[내 매장 상호 또는 플레이스 번호]'), false, '입력했으면 자리표시자를 빼다');
+
+  const phone = ctx.buildHeroAiPrompt('0507-1342-1035', '');
+  assert.match(phone, /전화번호만 있음 — 이 번호의 매장 상호를 나에게 먼저 물어봐/, '전화번호만 있으면 상호를 묻게 한다');
 
   // 3) 결과 화면 프롬프트도 같은 보고 톤·llms.txt 안내를 쓴다
   vm.runInContext([extractFunction('buildAiPrompt')].join('\n'), ctx);

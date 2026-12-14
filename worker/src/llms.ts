@@ -40,10 +40,11 @@ export const LLMS_TXT = `# 동네장사 (https://dongbiz.com/)
 - 어떤 키워드를 조회할 수 있는지 먼저 확인할 때 씁니다.
 
 ## 3. 매장 찾기 (상호 → 플레이스 ID)
-\`GET https://dongbiz.com/api/ai/place?query={상호 또는 전화번호 일부}\` 또는 \`GET https://dongbiz.com/api/ai/place?place_id={플레이스 ID}\`
+\`GET https://dongbiz.com/api/ai/place?query={상호}\` 또는 \`GET https://dongbiz.com/api/ai/place?place_id={플레이스 ID}\`
 - 상호로 찾으면 \`candidates\`(동네장사에 저장된 매장만) 를 돌려줍니다.
 - \`place_id\`로 찾으면 \`place\`(상호·업종·도로명주소)와 \`diagnoses\`(매장 주인이 실행한 최근 진단의 키워드·순위·시각)를 돌려줍니다.
 - 네이버를 새로 긁지 않으므로 저장된 적 없는 매장은 나오지 않습니다. 그때는 매장 주인이 https://dongbiz.com/ 에서 한 번 진단하면 저장됩니다.
+- 전화번호는 저장하지 않습니다(\`PHONE_NOT_SUPPORTED\`). 전화번호만 있으면 매장 상호를 먼저 확인하세요.
 
 ## 사람이 보는 페이지
 - \`https://dongbiz.com/\` — 내 매장 무료 진단(Gap 분석). 첫 화면 무료진단 검색창 아래와 결과 화면에 "AI용 프롬프트 복사" 버튼이 있습니다. 진단 전에도 어떤 AI에든 붙여넣어 매일 순위 확인을 맡길 수 있습니다.

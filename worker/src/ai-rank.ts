@@ -401,6 +401,17 @@ export async function lookupPlace(db: D1Database, input: { placeId?: string | nu
     if (found) return found;
   }
 
+  // 전화번호는 저장하지 않는다(places에 연락처 컴럼이 없다). 이름 LIKE로 흘려보내면 그냥
+  // NOT_FOUND가 나고 AI가 매장을 못 찾으므로, 상호로 다시 물어보라는 힌트를 준다.
+  if (/^[0-9+()\-\s]{9,}$/.test(query)) {
+    return {
+      ok: false,
+      code: 'PHONE_NOT_SUPPORTED',
+      error: '전화번호로는 저장된 매장을 찾을 수 없습니다(동네장사는 연락처를 저장하지 않습니다).',
+      hint: '매장 상호 또는 네이버 플레이스 ID로 조회하세요. 예: /api/ai/place?query=' + encodeURIComponent('백세보리밥') + ' 또는 /api/ai/place?place_id=2058645213',
+    };
+  }
+
   // 상호 검색은 places 테이블만 본다(진단으로 저장된 매장 수백~수천 행 규모). LIMIT 11로 끊고
   // 응답은 호출부에서 10분 엣지 캐시를 타므로 반복 호출이 D1을 계속 읽지 않는다.
   const { results } = await db.prepare(`
