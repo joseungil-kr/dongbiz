@@ -1,4 +1,4 @@
-import { sitemapObservationDate, renderObservationPage, observationSeries, StoredVolume } from './rank-observation';
+import { sitemapObservationDate, observationSeries, StoredVolume } from './rank-observation';
 import { Hono } from 'hono';
 import { AI_EDGE_TTL, AI_RANK_DEFAULT_LIMIT, AI_RANK_MAX_LIMIT, buildAiRank, cleanKeyword, findPublicKeyword, lookupPlace, toIsoUtc, toKstLabel } from './ai-rank';
 import { LLMS_TXT } from './llms';
@@ -1188,7 +1188,7 @@ app.get('/rank', async (c) => {
   const db = c.env.DB;
   if (!db) return c.text('DB 미설정', 500);
   return edgeCached(c, SEO_EDGE_TTL, async () => {
-  const keywords = await eligibleRankKeywordSummaries(db);
+  const keywords = (await eligibleRankKeywordSummaries(db)).filter(r => p1PublicRank(r.keyword, r.last_at, r.obs, r.places));
   const items = keywords.map(k =>
     `<a href="/rank/${encodeURIComponent(k.keyword)}">${escapeHtml(k.keyword)}<span class="obs">관측 ${Number(k.obs)}회 · 업체 ${Number(k.places)}곳 · ${escapeHtml(fmtKST(k.last_at).slice(0, 10))}</span></a>`
   ).join('');
@@ -1204,7 +1204,7 @@ app.get('/rank', async (c) => {
 <div class="kwlist">${items || '<span class="meta">아직 공개 가능한 키워드가 없습니다.</span>'}</div>
 <a class="cta" href="/">내 매장 순위 무료로 진단하기</a>
 </div>${siteFooter()}</body></html>`);
-  });
+  }, 'rank-hub-p1-v1');
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1425,8 +1425,166 @@ function weekOf(utcStr: string): { key: string; label: string } {
   };
 }
 
-function renderRankPageHtml(keyword: string, rows: any[], repKeyword: string, siblings: string[] = [], volume: StoredVolume | null = null): string {
-  return renderObservationPage(keyword, rows, repKeyword, siblings, volume, RANK_PAGE_STYLE + SITE_FOOTER_CSS, siteFooter());
+const P1_HOLD_OBS: Readonly<Record<string, string>> = {
+  '계양구한의원': '2026-09-08', '신당동헬스장': '2026-09-09', '수원금거래소': '2026-09-11',
+};
+const p1Num = (x: number | null) => x == null ? '–' : x.toLocaleString('ko-KR', { maximumFractionDigits: 2 });
+const p1Value = (x: any): number | null => x == null || x === '' || !Number.isFinite(Number(x)) ? null : Number(x);
+const p1Sub = (a: number | null, b: number | null) => a == null || b == null ? null : a - b;
+const p1Sum = (a: number | null, b: number | null) => a == null && b == null ? null : (a ?? 0) + (b ?? 0);
+const p1Signed = (n: number) => (n > 0 ? '+' : n < 0 ? '−' : '') + p1Num(Math.abs(n));
+const p1Date = (x: string) => x.slice(0, 10);
+const p1Elapsed = (x: string, now = Date.now()) => {
+  const iso = sitemapObservationDate(x);
+  return iso ? Math.max(0, Math.floor((now - Date.parse(iso)) / 86400000)) : null;
+};
+function p1RankGrade(keyword: string, latest: string, observations: number, sampled: number, now = Date.now()) {
+  const key = normKeyword(keyword), cut = P1_HOLD_OBS[key];
+  const stillWaiting = cut && (!sitemapObservationDate(latest) || p1Date(latest) <= cut);
+  const age = p1Elapsed(latest, now);
+  if (!stillWaiting && (sampled <= 1 || observations < 2 || age == null || age > 30)) return 'G2';
+  return sampled >= 10 ? 'G0' : 'G1';
+}
+function p1PublicRank(keyword:string, latest:string, observations:number, historicalPlaces:number) {
+  if (normKeyword(keyword)==='봉명동이혼전문변호사') return false;
+  return p1RankGrade(keyword, latest, observations, historicalPlaces)!=='G2';
+}
+function p1Median(seq: Array<number | null>) {
+  const sorted = seq.filter((x): x is number => x != null).sort((a,b) => a-b);
+  const m = Math.floor(sorted.length/2);
+  return !sorted.length ? null : sorted.length%2 ? sorted[m] : (sorted[m-1]+sorted[m])/2;
+}
+function p1Rho(pairs: Array<[number, number]>) {
+  if (pairs.length < 2) return null;
+  const avgRanks = (idx: 0|1) => {
+    const o = pairs.map((v,i)=>({v:v[idx],i})).sort((a,b)=>a.v-b.v);
+    const r:number[] = [];
+    for(let i=0;i<o.length;){
+      let j=i+1;
+      while(j<o.length && o[j].v===o[i].v) j++;
+      for(let k=i;k<j;k++) r[o[k].i]=(i+1+j)/2;
+      i=j;
+    }
+    return r;
+  };
+  const a=avgRanks(0), b=avgRanks(1), m=(a.length+1)/2;
+  let cross=0, sx=0, sy=0;
+  a.forEach((v,i)=>{cross+=(v-m)*(b[i]-m);sx+=(v-m)**2;sy+=(b[i]-m)**2;});
+  return sx && sy ? cross / Math.sqrt(sx*sy) : null;
+}
+const p1Areas = '안산시 안산 상록구 단원구 수원시 수원 계양구 강남역 선릉역 교대역 신사역 서초동 봉명동 신당동 불광동 성수동 경기도 서울 부산 제주도 해운대 분당 부천 인천 강남 동탄 일산 명동 홍대 종로 압구정 강릉 부평구 김포 대부도 광주 잠실 판교 구로 송도 양재 건대 합정 마포 춘천 대구 의왕 안양 시흥 용인 천안 노원 역삼동 강동구 송파구 노원구 강서구'.split(' ').sort((a,b)=>b.length-a.length);
+function p1Related(keyword: string, candidates: Array<{keyword:string;last_at:string;obs:number;places:number}>) {
+  const parse = (word:string) => {
+    const area=p1Areas.find(a=>word.startsWith(a));
+    const topic=area ? normKeyword(word.slice(area.length)) : '';
+    return area && topic ? {area,topic} : null;
+  };
+  const key=normKeyword(keyword), parts=parse(keyword);
+  const pool=candidates.filter(x=>normKeyword(x.keyword)!==key &&
+    normKeyword(x.keyword)!=='봉명동이혼전문변호사' &&
+    !['분당이혼전문변호사','인형병원'].includes(normKeyword(x.keyword)) && x.places>=10 && p1RankGrade(x.keyword,x.last_at,x.obs,x.places)==='G0');
+  if(!parts) return relatedKeywords(keyword,pool.map(x=>x.keyword)).map(k=>pool.find(x=>x.keyword===k)!);
+  const area=pool.filter(x=>{const p=parse(x.keyword);return p && p.area!==parts.area && p.topic===parts.topic;}).slice(0,4);
+  const topic=pool.filter(x=>{const p=parse(x.keyword);return p && p.area===parts.area && p.topic!==parts.topic;}).slice(0,4);
+  const found=[...area,...topic];
+  for(const x of pool) if(found.length<8 && !found.includes(x)) found.push(x);
+  return found;
+}
+function renderRankPageHtml(keyword: string, rows: any[], repKeyword: string, siblings: Array<{keyword:string;last_at:string;obs:number;places:number}>, volume: StoredVolume | null = null, totalObservations?: number, distinctPlaces?: number): string {
+  const esc=escapeHtml;
+  const s=observationSeries(rows), latest=s.at(s.latest!), prev=s.previous ? s.at(s.previous) : [];
+  const previous=new Map(prev.map(x=>[x.place_id,x]));
+  const distinct=distinctPlaces ?? new Set(rows.map(x=>x.place_id)).size;
+  const nObs=totalObservations ?? new Set(rows.map(x=>x.collected_at)).size;
+  const ranked=latest.map(r=>{
+    const old=previous.get(r.place_id), v=p1Value(r.visitor_reviews), b=p1Value(r.blog_reviews);
+    const vd=p1Sub(v,p1Value(old?.visitor_reviews)), bd=p1Sub(b,p1Value(old?.blog_reviews));
+    return {rank:Number(r.rank),name:String(r.place_name??''),v,b,vd,bd,total:v===null||b===null?null:v+b,td:p1Sum(vd,bd),move:old ? Number(old.rank)-Number(r.rank) : null};
+  });
+  const grade=normKeyword(keyword)==='봉명동이혼전문변호사'?'G2':p1RankGrade(keyword,s.latest!,s.dates.length,ranked.length);
+  const top=ranked.slice(0,20), first=top.find(r=>r.rank===1), n=ranked.length;
+  const stamp=fmtKST(s.latest!), date=stamp.slice(0,10);
+  const originalFmt=(t:string)=>new Date(t.replace(' ','T')+(/Z$|[+-]\d\d:\d\d$/.test(t)?'':'Z')).toLocaleString('ko-KR',{timeZone:'Asia/Seoul',hour12:false});
+  const title=keyword+' · '+originalFmt(s.latest!).split(' ').slice(0,3).join(' ')+' 자체 관측';
+  const canonical='https://dongbiz.com/rank/'+encodeURIComponent(repKeyword);
+  const prettyDate=date.replace(/-/g,'. ');
+  const disclaimer='자체 저장 스냅샷입니다. 현재 실적이나 실시간 지도 순위가 아닙니다. 과거 기록에는 원본 검색 채널이 보존되지 않아 채널까지 동일하다고 확인할 수 없습니다.';
+  const publicSource=s.source==='cron'?'자동 관측':s.source==='user'?'사용자 진단 관측':'출처 미기록';
+  const best=(key:'v'|'b'|'total'|'vd')=>ranked.filter(x=>x[key]!=null && x.name).sort((a,b)=>b[key]!-a[key]!||a.rank-b.rank)[0];
+  const bv=best('v'), bb=best('b'), bt=best('total'), bvd=best('vd');
+  const up=ranked.filter(x=>x.move!=null&&x.move>0), down=ranked.filter(x=>x.move!=null&&x.move<0), steady=ranked.filter(x=>x.move===0);
+  const newest=s.previous ? n-up.length-down.length-steady.length : 0;
+  const maxUp=[...up].sort((a,b)=>b.move!-a.move!||a.rank-b.rank)[0];
+  const maxDown=[...down].sort((a,b)=>a.move!-b.move!||a.rank-b.rank)[0];
+  const big=ranked.filter(x=>x.move!=null&&Math.abs(x.move)>=9);
+  const range=(rr:typeof ranked)=>rr.length?Math.min(...rr.map(x=>x.rank))+'~'+Math.max(...rr.map(x=>x.rank))+'위':'';
+  const mV=n>=10?p1Median(ranked.map(x=>x.v)):null, mB=n>=10?p1Median(ranked.map(x=>x.b)):null;
+  const rho=n>=20?p1Rho(ranked.flatMap(x=>x.v==null?[]:[[x.rank,x.v]] as Array<[number,number]>)):null;
+  const corr=rho==null?'':rho.toFixed(2).replace('-','−');
+  const v1000=ranked.filter(x=>x.v!=null&&x.v>=1000).length;
+  const changes='상승 '+up.length+'곳·하락 '+down.length+'곳';
+  const lead=first?.name && first.v!=null && first.b!=null && bv ? (first===bv ?
+    '1위 '+first.name+'가 방문자 '+p1Num(first.v)+'건·블로그 '+p1Num(first.b)+'건으로 방문자 리뷰도 가장 많습니다.' :
+    '1위 '+first.name+'(방문자 '+p1Num(first.v)+'건·블로그 '+p1Num(first.b)+'건), 방문자 리뷰가 가장 많은 곳은 '+bv.name+'('+p1Num(bv.v)+'건, '+bv.rank+'위)입니다.') : '';
+  const trend=s.previous ? ((up.length||down.length) ? '직전 관측('+fmtKST(s.previous).slice(0,10)+') 대비 '+changes+(maxUp?', 가장 크게 오른 곳은 '+maxUp.name+'('+p1Signed(maxUp.move!)+'칸)입니다.':'입니다.'):'직전 관측 대비 순위 변동이 없습니다.') : '';
+  const pm=(r:typeof ranked[number])=>r.move==null?(s.previous?'신규':'–'):r.move===0?'–':r.move>0?'▲'+r.move:'▼'+Math.abs(r.move);
+  const metric=(v:number|null, d:number|null)=>p1Num(v)+(d?'<small> ('+p1Signed(d)+')</small>':'');
+  const compactTableRows=(html:string)=>html.replace(/<\/td>(?=<td|<\/tr>)/g,'').replace(/<\/tr>(?=<tr>|$)/g,'');
+  const scroll=(html:string)=>'<div class="tablewrap" tabindex="0" aria-label="관측 표 가로 스크롤">'+html+'</div>';
+  const tr=(r:typeof ranked[number],full:boolean,sticky:boolean)=>'<tr><td'+(sticky?' class="rank"':'')+'>'+r.rank+'</td><td>'+esc(r.name)+'</td><td>'+(r.move!=null&&r.move>0?'<span class="rise">'+pm(r)+'</span>':pm(r))+'</td>'+(full?'<td>'+metric(r.v,r.vd)+'</td><td>'+metric(r.b,r.bd)+'</td><td><b>'+metric(r.total,r.td)+'</b></td>':'')+'</tr>';
+  const table=scroll('<table><thead><tr><th scope="col">순위</th><th scope="col">업체</th><th scope="col">직전 대비</th><th scope="col">방문자 리뷰</th><th scope="col">블로그 리뷰</th><th scope="col">합계</th></tr></thead><tbody>'+compactTableRows(top.map(x=>tr(x,true,true)).join(''))+'</tbody></table>');
+  const extra=ranked.slice(20,50);
+  const folded=extra.length?'<details><summary>'+extra[0].rank+'~'+extra[extra.length-1].rank+'위 (순위·업체·변동만 표시)</summary><table><thead><tr><th scope="col">순위</th><th scope="col">업체</th><th scope="col">변동</th></tr></thead><tbody>'+compactTableRows(extra.map(x=>tr(x,false,false)).join(''))+'</tbody></table></details>':'';
+  const lt=top.slice(0,10), max=Math.max(1,...lt.map(x=>x.v??0));
+  const svg=grade==='G0'&&lt.some(x=>x.v!==null)?'<figure style="margin:0"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 340 '+lt.length*27+'" width="100%" style="max-width:424px" role="img" aria-label="'+esc(keyword)+' 상위 '+lt.length+'곳 방문자 리뷰"><title>'+esc(keyword)+' 상위 '+lt.length+'곳 방문자 리뷰</title><desc>'+lt.slice(0,2).map(x=>x.rank+'위 '+esc(x.name)+' 방문자 리뷰 '+p1Num(x.v)).join(', ')+'</desc>'+lt.map((r,i)=>{
+    const a=Array.from(r.name), l=a.length>7?a.slice(0,7).join('')+'…':r.name, y=i*27+14,w=r.v==null?0:Math.max(0,140*r.v/max);
+    return '<text x="4" y="'+(y+4)+'" font-size="11">'+r.rank+'. '+esc(l)+'</text>'+(w?'<rect x="118" y="'+(y-7)+'" width="'+w.toFixed(2)+'" height="14" rx="3"/>':'')+'<text x="'+(122+w).toFixed(2)+'" y="'+(y+4)+'" font-size="10.5">'+p1Num(r.v)+(r.move?(' '+pm(r)):'')+'</text>';
+  }).join('')+'</svg><figcaption class="meta">상위 '+lt.length+'곳 방문자 리뷰 수('+date+' 관측). 막대가 길어도 순위가 높다는 뜻은 아닙니다.</figcaption></figure>':'';
+  const dataUrl=canonical+'?format=json';
+  const prompt='이틀에 한 번 '+keyword+' 관측을 확인해 주세요. '+dataUrl+'의 저장된 관측에서 마지막 관측 시각, 관심 매장의 순위와 방문자·블로그 리뷰, 직전 값과의 차이를 비교하고 출처 링크를 붙여 주세요. 표본에 없으면 미관측으로 표시하고 실시간 순위나 변동 원인으로 단정하지 마세요.';
+  const ctaA='<a class="cta" href="/?kw='+encodeURIComponent(keyword)+'&amp;utm_source=rank&amp;utm_medium=cta&amp;utm_campaign=p1_top">내 매장은 이 표에서 몇 위인가요? → 무료 진단 (30초)<br><small>상호만 넣으면 현재 순위와 격차를 진단합니다.</small></a>';
+  const ctaB='<div class="card" data-p1-prompt="'+esc(prompt)+'"><b>이 키워드 순위를 2일마다 받기</b><p>AI 비서에게 맡기면 '+esc(keyword)+'의 순위·리뷰 변화를 이틀마다 확인합니다.</p><button type="button" class="riseBtn" id="p1-copy">프롬프트 복사</button> · <a href="/llms.txt?utm_source=rank&amp;utm_medium=cta&amp;utm_campaign=p1_copy">llms.txt</a><textarea id="p1-copy-fallback" aria-label="복사할 프롬프트" hidden readonly style="max-width:100%"></textarea></div><script>document.getElementById("p1-copy").addEventListener("click",async function(){const t=this.parentElement.dataset.p1Prompt;try{await navigator.clipboard.writeText(t);const p=this.textContent;this.textContent="복사했습니다";setTimeout(()=>this.textContent=p,2000)}catch{const f=document.getElementById("p1-copy-fallback");f.hidden=false;f.value=t;f.select();}});</script>';
+  const stats=grade==='G0'&&n>=10 ? '<h2>'+esc(keyword)+' 고르는 기준</h2>' +
+    (n>=20&&bvd?.vd!=null&&bvd.vd>0?'<p><b>리뷰 총량보다 최근 늘어난 양을 보십시오.</b> 이 관측에서 방문자 리뷰가 늘어난 곳은 '+ranked.filter(x=>x.vd!=null&&x.vd>0).length+'곳, 최대 '+p1Signed(bvd.vd)+'건('+esc(bvd.name)+')입니다.</p>':'')+
+    (mV!=null&&mB!=null?'<p><b>방문자 리뷰와 블로그 리뷰는 따로 봐야 합니다.</b> 이 표본의 중앙값은 방문자 '+p1Num(mV)+'건·블로그 '+p1Num(mB)+'건입니다.'+(n>=20?' 블로그 리뷰가 더 많은 곳은 '+ranked.filter(x=>x.v!=null&&x.b!=null&&x.b>x.v).length+'곳입니다.':'')+'</p>':'')+
+    (n>=20&&big.length?'<p><b>하위권 순위 변동은 그 자체로 판단 근거가 약합니다.</b> 이 관측에서 9칸 이상 움직인 '+big.length+'곳은 '+range(big)+'에 있습니다.</p>':'')+
+    '<p><b>표본 밖 업체를 “없다”고 단정할 수 없습니다.</b> 누적 관측 '+distinct+'곳 중 이번 배치 표본은 '+n+'곳입니다.</p>':'';
+  const mt=p1Median(top.slice(0,10).map(x=>x.v)), ml=p1Median(top.slice(10,20).map(x=>x.v));
+  let counter='';
+  for(let i=0;i<top.length&&!counter;i++){
+    const x=top[i], lower=top.slice(i+1).find(y=>x.v!=null&&y.v!=null&&x.v<y.v);
+    if(lower) counter=x.rank+'위는 '+p1Num(x.v)+'건, '+lower.rank+'위는 '+p1Num(lower.v)+'건입니다.';
+  }
+  const insight=grade==='G0'&&n>=20?'<h2>이 관측에서 읽히는 것</h2><p>네이버 순위 산식이 아니라, 같은 키워드를 같은 방식으로 다시 관측했을 때의 차이입니다.</p>'+
+    (rho==null?'':'<p>이 표본에서 순위와 방문자 리뷰 수의 순위상관은 '+corr+'입니다. 관계는 '+(Math.abs(rho)>=.5?'강한 편':Math.abs(rho)>=.2?'약한 편':'거의 없는 편')+'입니다. '+counter+'</p>')+
+    (mt==null||ml==null?'':'<p>이 표본에서 1~10위 방문자 리뷰 중앙값은 '+p1Num(mt)+'건, 11~20위는 '+p1Num(ml)+'건입니다. 7~20위 중 방문자 리뷰 100건 미만은 '+top.filter(x=>x.rank>=7&&x.rank<=20&&x.v!=null&&x.v<100).length+'곳입니다.</p>')+
+    (s.previous?'<p>이 표본에서 '+changes+'·유지 '+steady.length+'곳·신규 '+newest+'곳입니다.'+(big.length?' 9칸 이상 변동한 '+big.length+'곳은 '+range(big)+'입니다.':'')+'</p>':''):'';
+  const qas:Array<[string,string]>=[];
+  if(n) qas.push([keyword+'은 몇 곳을 관측했나요?',date+' 관측 '+n+'곳('+range(ranked)+'), 누적 '+distinct+'곳입니다. 지도에 등록된 전체 매장 수가 아닙니다.']);
+  if(bv&&bb&&bt) qas.push(['리뷰가 가장 많은 곳은 어디인가요?','이 관측에서 방문자 최다 '+bv.name+' '+p1Num(bv.v)+'건('+bv.rank+'위), 블로그 최다 '+bb.name+' '+p1Num(bb.b)+'건, 합계 최다 '+bt.name+' '+p1Num(bt.total)+'건입니다. 방문자 리뷰 1,000건 이상은 '+v1000+'곳입니다.']);
+  if(first?.name&&first.v!=null&&bv&&rho!=null) qas.push(['1위가 리뷰가 가장 많은 곳인가요?','1위 '+first.name+' '+p1Num(first.v)+'건, 방문자 리뷰 최다 '+bv.name+' '+p1Num(bv.v)+'건입니다. 이 표본의 순위상관은 '+corr+'이며 리뷰 수만으로 순서가 정해지지 않습니다.']);
+  if(maxUp?.name&&maxDown?.name) qas.push(['최근 관측에서 순위가 크게 오른 곳은?',maxUp.name+'('+p1Signed(maxUp.move!)+'칸, '+maxUp.rank+'위)이 가장 올랐고 '+maxDown.name+'('+p1Signed(maxDown.move!)+'칸)이 가장 내렸습니다. '+changes+'·유지 '+steady.length+'곳·신규 '+newest+'곳입니다.']);
+  if(volume?.pc!=null&&volume.mobile!=null&&volume.measured_at) qas.push([keyword+' 검색량은 얼마인가요?','월 PC '+p1Num(volume.pc)+'건·모바일 '+p1Num(volume.mobile)+'건(측정 '+fmtKST(volume.measured_at).slice(0,10)+'). '+(volume.is_under_ten?'10 미만 값을 포함한 근삿값입니다. ':'')+'검색광고 API 저장값이며 순위 관측과 다른 시점입니다.']);
+  const qs=grade==='G1'?qas.slice(0,2):grade==='G2'?[['이 순위는 실시간인가요?','마지막 관측 '+stamp+'입니다. 관측 주기는 키워드에 따라 다르며 실시간 지도 순위가 아닙니다.']]:qas.slice(0,5);
+  const itemList={'@context':'https://schema.org','@type':'ItemList',name:keyword+' 자체 관측 기록',numberOfItems:top.length,itemListElement:top.map(r=>({'@type':'ListItem',position:r.rank,name:r.name}))};
+  const crumbs={'@context':'https://schema.org','@type':'BreadcrumbList',itemListElement:[['동네장사','https://dongbiz.com/'],['키워드 관측','https://dongbiz.com/rank'],[keyword,canonical]].map(([name,item],i)=>({'@type':'ListItem',position:i+1,name,item}))};
+  const ld=[itemList,crumbs].map(x=>'<script type="application/ld+json">'+JSON.stringify(x).replace(/</g,'\\u003c')+'</script>').join('');
+  const related=p1Related(keyword,siblings);
+  const footnote=s.previous?'비교 기준 '+fmtKST(s.previous)+'. 신규 관측은 실제 신규 개업이나 지도 진입을 의미하지 않습니다.':'';
+  const age=p1Elapsed(s.latest!);
+  const warning=grade==='G2'?'<p class="answer">'+(age!==null&&age>30?'관측이 '+age+'일째 갱신되지 않았습니다. 마지막 관측 '+date+'.':'공개 관측 기준을 채우지 못했습니다. 마지막 관측 '+date+'.')+'</p>':'';
+  const headline=keyword+' 상위 '+top.length+'곳 순위와 리뷰 ('+prettyDate+' 관측)';
+  const description=keyword+' '+date+' 자체 관측. 표본 '+n+'곳 중 상위 '+top.length+'곳의 순위와 방문자·블로그 리뷰를 확인합니다.';
+  // Reuse the existing presentation. Only the scroll/sticky layout requires a local rule.
+  const rankLayout='.tablewrap{overflow-x:auto}.tablewrap table{min-width:560px;overflow:visible}.tablewrap :is(th,td):first-child{position:sticky;left:0;z-index:1}.tablewrap td:first-child{background:#fff}.tablewrap :is(th,td):nth-child(n+4){text-align:right}figure svg rect{fill:#2563EB}';
+  const detailStyle=RANK_PAGE_STYLE.replace(/^  \.(?:observation|navcards|riseBadge)[^{]*\{[^}]*\}\n/gm,'');
+  const style=(detailStyle+SITE_FOOTER_CSS).replace(/\n\s*/g,'').replace(/\/\*[^]*?\*\//g,'')+rankLayout;
+  return '<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+esc(title)+' | 동네장사</title><meta name="description" content="'+esc(description)+'">'+(grade==='G2'?'<meta name="robots" content="noindex,follow">':'')+'<link rel="canonical" href="'+esc(canonical)+'"><meta property="og:title" content="'+esc(title)+'"><meta property="og:url" content="'+esc(canonical)+'">'+ld+'<style>'+style+'</style></head><body><div class="wrap" data-rank-grade="'+grade+'"><header><a href="/rank">키워드 관측 목록</a> · <a href="/">동네장사</a></header><nav class="meta" aria-label="현재 위치"><a href="/">동네장사</a> › <a href="/rank">키워드 관측</a> › '+esc(keyword)+'</nav><h1>'+esc(headline)+'</h1><p class="meta">마지막 관측 '+stamp+' · '+publicSource+' · 누적 '+nObs+'회(같은 출처 '+s.dates.length+'회) · 표본 '+n+'곳</p>'+warning+'<div class="answer">'+esc(keyword)+' 표본 '+n+'곳 중 상위 '+top.length+'곳을 '+date+' 관측값으로 정리했습니다.'+(lead?'<br>'+esc(lead):'')+(trend?'<br>'+esc(trend):'')+'<br>자체 관측 스냅샷이며 실시간 지도 순위가 아닙니다.</div>'+ctaA+svg+'<h2>상위 '+top.length+'곳 관측 표</h2>'+table+
+  '<p class="meta">'+esc(footnote)+' 표본 '+n+'곳 중 '+top.length+'곳을 표시했습니다.'+(n>top.length?' 나머지 '+(n-top.length)+'곳은 <a href="?format=json">JSON</a>으로 확인할 수 있습니다.':'')+'</p>'+ctaB+folded+stats+insight+
+  '<h2>자주 묻는 질문</h2>'+qs.map(([q,a])=>'<details><summary>'+esc(q)+'</summary><p>'+esc(a)+'</p></details>').join('')+
+  '<ul class="sources"><li>'+disclaimer+'</li>'+(footnote?'<li>'+esc(footnote)+'</li>':'')+'<li>관측 주기: 주 2회(키워드에 따라 다름). 표본에 없음은 실제 순위 밖이라는 뜻이 아닙니다.</li><li>수집 출처: 네이버 지도·플레이스 공개 화면을 자체 수집·집계. 네이버 공식 자료가 아닙니다.</li></ul>'+
+  (related.length?'<nav><h2>다른 관측</h2><div class="kwlist">'+related.map(k=>'<a href="/rank/'+encodeURIComponent(k.keyword)+'">'+esc(k.keyword)+'<span class="obs">관측 '+k.obs+'회 · 업체 '+k.places+'곳</span></a>').join('')+'</div></nav>':'')+
+  '</div>'+siteFooter()+'</body></html>';
 }
 
 // Explicitly retired public paths; their observations remain private in D1.
@@ -1473,8 +1631,9 @@ app.get('/rank/:keyword', async (c) => {
   }
 
   // 띄어쓰기 변형으로 들어와도 대표 표기 한 곳으로 canonical을 모아 중복 색인을 막는다.
-  const reps = await eligibleRankKeywords(db);
-  const repKeyword = reps.find(k => normKeyword(k) === normKeyword(keyword)) || keyword;
+  const reps = await eligibleRankKeywordSummaries(db);
+  const primary = reps.find(k => normKeyword(k.keyword) === normKeyword(keyword));
+  const repKeyword = primary?.keyword || keyword;
   const volume = await db.prepare(`SELECT pc,mobile,measured_at,is_under_ten FROM (
     SELECT pc,mobile,measured_at,is_under_ten FROM keyword_volumes WHERE norm_keyword = ?
     UNION ALL
@@ -1485,8 +1644,8 @@ app.get('/rank/:keyword', async (c) => {
       AND json_extract(value,'$.lookup.volume.pc') IS NOT NULL
       AND json_extract(value,'$.lookup.volume.mobile') IS NOT NULL
   ) ORDER BY datetime(measured_at) DESC LIMIT 1`).bind(normalizeKeyword(keyword), 'keyword-volume:v1:' + normalizeKeyword(keyword)).first<StoredVolume>();
-  return c.html(renderRankPageHtml(keyword, rows, repKeyword, relatedKeywords(keyword, reps), volume));
-  });
+  return c.html(renderRankPageHtml(keyword, rows, repKeyword, reps, volume, primary?.obs, primary?.places));
+  }, 'rank-detail-p1-v1');
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1755,7 +1914,7 @@ app.get('/sitemap-cost.xml', (c) => edgeCached(c, SEO_EDGE_TTL, async () => {
 app.get('/sitemap.xml', async (c) => {
   const db = c.env.DB;
   return edgeCached(c, SEO_EDGE_TTL, async () => {
-    const summaries = db ? await eligibleRankKeywordSummaries(db) : [];
+    const summaries = db ? (await eligibleRankKeywordSummaries(db)).filter(r => p1PublicRank(r.keyword, r.last_at, r.obs, r.places)) : [];
     const urls = [
       '  <url><loc>https://dongbiz.com/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>',
       '  <url><loc>https://dongbiz.com/guide</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>',
@@ -1768,7 +1927,7 @@ app.get('/sitemap.xml', async (c) => {
       ),
     ].join('\n');
     return sitemapResponse(urls);
-  }, 'rank-public-v2');
+  }, 'rank-public-p1-v1');
 });
 
 // IndexNow Key Route

@@ -29,6 +29,8 @@ for(const [k,t,extra] of [
   ['순위시험',first],['미등록 이력',first],['미등록 이력',second],
   ['애널리틱스',first,'analytics'],['애널리틱스',second,'analytics'],
 ]) write(k,t,'1234567',extra);
+write('안산 맛집',first,'7654321','cron','popular',0,2);write('안산 맛집',second,'7654321','cron','popular',0,2);
+write('미등록 이력',first,'7654321','cron','popular',0,2);write('미등록 이력',second,'7654321','cron','popular',0,2);
 fixtures.exec('COMMIT');
 function vm(file, text) {
   const output = buildSync({
@@ -103,6 +105,7 @@ function req(app,url,method='GET',envOverride=env){
  return app.fetch(new Request('https://dongbiz.com'+url,{method,headers:{Authorization:'Basic '+btoa('test:test')}}),envOverride,{waitUntil(){}});
 }
 (async()=>{
+ Date.now = () => Date.parse('2026-11-21T00:00:00Z');
  let before=reset(),old=[],updated=[];
  for(const route of routes){
    if (route !== '/sitemap-cost.xml') fixtures.exec("DELETE FROM edge_cache WHERE cache_key='rank-keywords:v1'");
@@ -144,7 +147,7 @@ function req(app,url,method='GET',envOverride=env){
  assert.equal((await summary.readRankPublicSummary(db)).find(x=>x.keyword==='순위시험').obs,2);
  // Popular collection commits before later analytics failure: simulate that boundary
  // on the very same SQLite database; execute the actual summary refresh.
- write('분리저장',first);write('분리저장',second);
+ write('분리저장',first);write('분리저장',second);write('분리저장',second,'7654321','cron','popular',0,2);
  await summary.refreshRankPublicSummary(db,'분리저장');
  assert.equal((await summary.readRankPublicSummary(db)).find(x=>x.keyword==='분리저장').obs,2);
  write('분리저장',third,'1234567','analytics');
@@ -168,7 +171,7 @@ function req(app,url,method='GET',envOverride=env){
  assert.equal(partial.status,303);
  assert.match(partial.headers.get('location'),/FIXTURE_DETAIL_FAILED/);
  assert.equal(fixtures.prepare('SELECT last_error_code FROM periodic_keywords WHERE keyword=?').get('실제수집시험').last_error_code,'FIXTURE_DETAIL_FAILED');
- assert.match(await (await req(periodic,'/rank')).text(),/실제수집시험/);
+ assert.doesNotMatch(await (await req(periodic,'/rank')).text(),/실제수집시험/, '표본 1곳은 공개 허브에서 제외');
  const deleted=await req(candidate,'/admin/analytics/'+encodeURIComponent('안산맛집'),'DELETE');
  assert.equal(deleted.status,200);
  const hub=await req(candidate,'/rank');
@@ -188,10 +191,11 @@ function req(app,url,method='GET',envOverride=env){
  assert.match(await mixedDetail.text(),/noindex/);
  for (const u of ['/rank','/sitemap.xml']) assert.ok(!(await (await req(candidate,u)).text()).includes(rank('mixed-source-only')));
  write('mixed-source-only',third,'1234567','cron');
+ write('mixed-source-only',third,'7654321','cron','popular',0,2);
  await summary.refreshRankPublicSummary(db,'mixed-source-only');
  assert.equal((await req(candidate,rank('mixed-source-only'))).status,200);
  for (const u of ['/rank','/sitemap.xml']) assert.ok((await (await req(candidate,u)).text()).includes(rank('mixed-source-only')));
- assert.equal(fixtures.prepare('SELECT COUNT(*) n FROM rank_snapshots WHERE keyword=?').get('mixed-source-only').n,3);
+ assert.equal(fixtures.prepare('SELECT COUNT(*) n FROM rank_snapshots WHERE keyword=?').get('mixed-source-only').n,4);
  console.log('PASS same-source publication gate, sitemap/detail parity and unchanged history');
  console.log(JSON.stringify({fixtureSnapshots:120013,routePairs:routes.length,identicalBodies:old.length,actualNetworkCalls:0,mockedIndexNowCalls:fetches,before,after,warmBefore,warmAfter,writeScenarios:cases},null,2));
 })().catch(e=>{console.error(e);process.exitCode=1;});

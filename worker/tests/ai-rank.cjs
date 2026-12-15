@@ -247,12 +247,16 @@ const rankQ = (kw, extra = '') => '/api/ai/rank?keyword=' + encodeURIComponent(k
   assert.equal(viaPageBody.keyword, KW);
   assert.equal(viaPageBody.observedAtKst, '2026-12-13 05:00 KST');
 
-  // 11) 기존 HTML 회귀: 여전히 6곳만
+  // 11) P1 HTML 목표: 20행 + 21위부터는 기본 접힘, JSON 계약은 그대로
   const html = await (await get('/rank/' + encodeURIComponent(KW))).text();
   const rows = (html.match(/<tbody>([\s\S]*?)<\/tbody>/) || [])[1] || '';
-  assert.equal((rows.match(/<tr>/g) || []).length, 6, 'HTML 표는 6곳');
-  assert.equal(html.includes('백세보리밥'), false, '7위 이하는 HTML에 나오지 않는다');
-  const hub = await (await get('/rank')).text();
+  assert.equal((rows.match(/<tr>/g) || []).length, 20, 'P1 주 표는 20곳');
+  assert.match(html, /<details><summary>21~38위/);
+  assert.equal((html.split('<tbody>')[2].split('</tbody>')[0].match(/<tr>/g) || []).length, 18);
+  assert.match(html, /백세보리밥/);
+  const wallClock=Date.now; let hub;
+  try { Date.now=()=>Date.parse('2026-12-14T00:00:00Z'); hub=await (await get('/rank')).text(); }
+  finally { Date.now=wallClock; }
   assert.match(hub, /llms\.txt/, '허브에서 AI 안내로 이어진다');
   assert.match(hub, /%EB%8B%AD%ED%95%9C%EB%A7%88%EB%A6%AC/, '허브에 이 키워드 링크가 있다');
 
