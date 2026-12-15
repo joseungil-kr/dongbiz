@@ -1429,11 +1429,19 @@ function renderRankPageHtml(keyword: string, rows: any[], repKeyword: string, si
   return renderObservationPage(keyword, rows, repKeyword, siblings, volume, RANK_PAGE_STYLE + SITE_FOOTER_CSS, siteFooter());
 }
 
+// Explicitly retired public paths; their observations remain private in D1.
+const retiredRankKeywords = new Set(["상록구청 맛집","김포 피부관리","대부도 펜션","광주페인트업체","__watch__"]);
+
 app.get('/rank/:keyword', async (c) => {
   const db = c.env.DB;
   if (!db) return c.text('DB 미설정', 500);
   let keyword: string;
   try { keyword = decodeURIComponent(c.req.param('keyword')); } catch { keyword = c.req.param('keyword'); }
+
+  if (retiredRankKeywords.has(keyword)) {
+    c.header('X-Robots-Tag', 'noindex');
+    return c.text('This keyword page has been retired.', 410);
+  }
 
   // AI 비서용: 같은 URL에 ?format=json 을 붙이면 순위표 전체를 위 /api/ai/rank와 같은 JSON으로 준다.
   // (?accept=application/json 은 브라우저 주소창 실수를 막기 위해 받지 않는다.)
