@@ -7,6 +7,7 @@ export async function readRankPublicSummary(db: D1Database): Promise<RankSummary
   try {
     const {results} = await db.prepare(`
       SELECT keyword,obs,last_at,places FROM rank_public_summary
+      WHERE latest_source_obs >= 2 AND obs >= 2
       ORDER BY last_at DESC, keyword COLLATE BINARY ASC
     `).all<RankSummary>();
     latest.set(db, results);
@@ -30,15 +31,20 @@ export async function refreshRankPublicSummary(db: D1Database, keyword: string):
       db.prepare(`DELETE FROM rank_public_summary WHERE keyword = ?
         AND EXISTS (SELECT 1 FROM rank_public_summary_dirty WHERE keyword = ?)`).bind(keyword, keyword),
       db.prepare(`
-        INSERT INTO rank_public_summary(keyword,obs,last_at,places)
-        SELECT keyword, COUNT(DISTINCT collected_at), MAX(collected_at), COUNT(DISTINCT place_id)
-        FROM rank_snapshots WHERE keyword = ?
-          AND EXISTS (SELECT 1 FROM rank_public_summary_dirty WHERE keyword = ?)
-          AND keyword != '__watch__' AND rank IS NOT NULL
-          AND (source IS NULL OR source != 'analytics')
-          AND (sort_mode = 'popular' OR sort_mode IS NULL)
-          AND (is_ad = 0 OR is_ad IS NULL)
-        GROUP BY keyword HAVING COUNT(DISTINCT collected_at) >= 2
+        WITH scoped AS MATERIALIZED (
+          SELECT keyword, collected_at, place_id, COALESCE(source, 'unknown') AS src
+          FROM rank_snapshots WHERE keyword = ?
+            AND EXISTS (SELECT 1 FROM rank_public_summary_dirty WHERE keyword = ?)
+            AND keyword != '__watch__' AND rank IS NOT NULL
+            AND (source IS NULL OR source != 'analytics')
+            AND (sort_mode = 'popular' OR sort_mode IS NULL)
+            AND (is_ad = 0 OR is_ad IS NULL)
+        )
+        INSERT INTO rank_public_summary(keyword,obs,last_at,places,latest_source_obs)
+        SELECT keyword, COUNT(DISTINCT collected_at), MAX(collected_at), COUNT(DISTINCT place_id),
+          COUNT(DISTINCT CASE WHEN src = (SELECT src FROM scoped ORDER BY collected_at DESC, src ASC LIMIT 1)
+            THEN collected_at END)
+        FROM scoped GROUP BY keyword HAVING COUNT(DISTINCT collected_at) >= 2
       `).bind(keyword, keyword),
       db.prepare('DELETE FROM rank_public_summary_dirty WHERE keyword = ?').bind(keyword),
     ]);

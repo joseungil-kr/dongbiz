@@ -1,4 +1,4 @@
-import { sitemapObservationDate, renderObservationPage, StoredVolume } from './rank-observation';
+import { sitemapObservationDate, renderObservationPage, observationSeries, StoredVolume } from './rank-observation';
 import { Hono } from 'hono';
 import { AI_EDGE_TTL, AI_RANK_DEFAULT_LIMIT, AI_RANK_MAX_LIMIT, buildAiRank, cleanKeyword, findPublicKeyword, lookupPlace, toIsoUtc, toKstLabel } from './ai-rank';
 import { LLMS_TXT } from './llms';
@@ -1453,9 +1453,9 @@ app.get('/rank/:keyword', async (c) => {
   `).bind(keyword).all();
   const rows = results as any[];
 
-  const batches = new Set(rows.map(r => r.collected_at));
+  const batches = observationSeries(rows).dates;
   const hasRanked = rows.some(r => r.rank);
-  if (batches.size < 2 || !hasRanked) {
+  if (batches.length < 2 || !hasRanked) {
     return c.html(`<!DOCTYPE html><html lang="ko"><head><meta charset="UTF-8">
 <meta name="robots" content="noindex"><title>동네장사 | 준비 중</title><style>${RANK_PAGE_STYLE}${SITE_FOOTER_CSS}</style></head>
 <body>${siteNav('place')}<div class="wrap">
@@ -1760,7 +1760,7 @@ app.get('/sitemap.xml', async (c) => {
       ),
     ].join('\n');
     return sitemapResponse(urls);
-  }, 'non-cost-v1');
+  }, 'rank-public-v2');
 });
 
 // IndexNow Key Route

@@ -70,6 +70,7 @@ db.prepare(`INSERT INTO search_histories(share_id,place_id,target_keyword,my_ran
 
 // 한 번에 부트스트랩(관측 2회 이상만 공개)
 db.exec(fs.readFileSync(path.join(root, 'migrations', '0005_rank_public_summary.sql'), 'utf8'));
+db.exec(fs.readFileSync(path.join(root, 'migrations', '0006_rank_public_latest_source.sql'), 'utf8'));
 
 // ── 실행계획 감시 래퍼: rank_snapshots를 전체 스캔하면 실패시킨다 ──────────────
 const plans = [];

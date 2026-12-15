@@ -49,6 +49,7 @@ db.prepare('INSERT INTO places(id,name,category,road_address) VALUES(?,?,?,?)')
 db.prepare('INSERT INTO places(id,name,category,road_address) VALUES(?,?,?,?)')
   .run('5001', '동명닭집 선부본점', '한식', '경기 안산시 단원구 선부동 1');
 db.exec(fs.readFileSync(path.join(root, 'migrations', '0005_rank_public_summary.sql'), 'utf8'));
+db.exec(fs.readFileSync(path.join(root, 'migrations', '0006_rank_public_latest_source.sql'), 'utf8'));
 
 function d1() {
   return {

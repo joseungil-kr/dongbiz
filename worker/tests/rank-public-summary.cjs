@@ -109,6 +109,7 @@ function req(app,url,method='GET',envOverride=env){
    const r=await req(baseline,route);old.push([r.status,await r.text()]);
  }
  fixtures.exec(migration);
+ fixtures.exec(fs.readFileSync(path.join(root,'migrations','0006_rank_public_latest_source.sql'),'utf8'));
  let after=reset();
  for(const route of routes){const r=await req(candidate,route);updated.push([r.status,await r.text()]);}
  assert.deepEqual(old,updated);
@@ -176,5 +177,21 @@ function req(app,url,method='GET',envOverride=env){
  assert.ok(!(await sitemap.text()).includes(rank('안산맛집')));
  assert.equal(cases.scans,0);
  assert.match(cases.scopedPlan,/SEARCH.*keyword=\?/i);
+ // The two dates must belong to the latest comparable source, not two unrelated feeds.
+ write('mixed-source-only',first,'1234567','user');
+ write('mixed-source-only',second,'1234567','cron');
+ await summary.refreshRankPublicSummary(db,'mixed-source-only');
+ assert.equal(fixtures.prepare('SELECT obs FROM rank_public_summary WHERE keyword=?').get('mixed-source-only').obs,2);
+ assert.equal(fixtures.prepare('SELECT latest_source_obs FROM rank_public_summary WHERE keyword=?').get('mixed-source-only').latest_source_obs,1);
+ const mixedDetail=await req(candidate,rank('mixed-source-only'));
+ assert.equal(mixedDetail.status,404);
+ assert.match(await mixedDetail.text(),/noindex/);
+ for (const u of ['/rank','/sitemap.xml']) assert.ok(!(await (await req(candidate,u)).text()).includes(rank('mixed-source-only')));
+ write('mixed-source-only',third,'1234567','cron');
+ await summary.refreshRankPublicSummary(db,'mixed-source-only');
+ assert.equal((await req(candidate,rank('mixed-source-only'))).status,200);
+ for (const u of ['/rank','/sitemap.xml']) assert.ok((await (await req(candidate,u)).text()).includes(rank('mixed-source-only')));
+ assert.equal(fixtures.prepare('SELECT COUNT(*) n FROM rank_snapshots WHERE keyword=?').get('mixed-source-only').n,3);
+ console.log('PASS same-source publication gate, sitemap/detail parity and unchanged history');
  console.log(JSON.stringify({fixtureSnapshots:120013,routePairs:routes.length,identicalBodies:old.length,actualNetworkCalls:0,mockedIndexNowCalls:fetches,before,after,warmBefore,warmAfter,writeScenarios:cases},null,2));
 })().catch(e=>{console.error(e);process.exitCode=1;});
