@@ -30,7 +30,7 @@ function vm(file) {
   return mod.exports;
 }
 
-const { renderMiniHome, renderMiniTopic, buildFaq } = vm(path.join(root, 'src', 'minisite.ts'));
+const { renderMiniHome, renderMiniTopic, buildFaq, josa } = vm(path.join(root, 'src', 'minisite.ts'));
 
 const PHOTOS = [
   'https://phinf.pstatic.net/place/1.jpg',
@@ -93,6 +93,11 @@ faq.forEach((f, i) => {
   assert.ok(html.includes(f.q.replace(/&/g, '&amp;')), '화면에도 같은 질문이 보인다: ' + f.q);
 });
 assert.equal(faq.filter(f => /주차/.test(f.q)).length, 1);
+assert.match(faq[0].q, /^백세보리밥 닭한마리는 어디에 있나요\?$/, '받침 없는 상호에는 "는"');
+assert.equal(josa('생선구이', '은', '는'), '는');
+assert.equal(josa('백반집', '은', '는'), '은');
+assert.equal(josa('우리집 (2호점)', '이', '가'), '이', '괄호를 건너뛰고 마지막 글자로 판단');
+assert.equal(josa('Cafe 24', '이', '가'), '가', '영문·숫자로 끝나면 기본형');
 assert.equal(faq.filter(f => /영업시간/.test(f.q)).length, 1, '영업시간이 등록된 매장만 질문을 만든다');
 assert.equal(faq.filter(f => /예약/.test(f.q))[0].a.includes('톡톡'), true, '톡톡 연동은 답에 반영');
 

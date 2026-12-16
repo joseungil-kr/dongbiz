@@ -30,6 +30,18 @@ function esc(str: string): string {
   return String(str ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 }
 
+/**
+ * 받침 유무로 조사를 고른다. "닭한마리은" 같은 문장은 AI가 읽는 자료라도 사람에게는 오타로 보인다.
+ * 한글 음절이 아니면(영문·숫자·기호로 끝나는 상호) 받침 없는 쪽을 쓴다.
+ */
+export function josa(word: string, withBatchim: string, withoutBatchim: string): string {
+  const cleaned = String(word || '').replace(/[^\uAC00-\uD7A3A-Za-z0-9]/g, '');
+  const last = cleaned.slice(-1);
+  const code = last.charCodeAt(0);
+  if (!last || Number.isNaN(code) || code < 0xac00 || code > 0xd7a3) return withoutBatchim;
+  return (code - 0xac00) % 28 === 0 ? withoutBatchim : withBatchim;
+}
+
 /** 상세설명을 그대로 싣지 않는다 — 플레이스와 중복 콘텐츠가 된다. 문장 단위로 끊어 재구성한다. */
 function sentences(text: string, limit = 4): string[] {
   return String(text || '')
@@ -80,7 +92,7 @@ const TOPIC_DEFS: Array<{
     title: n => `${n} 주차 안내`,
     has: s => (s.conveniences || []).some((c: string) => /주차/.test(c)),
     render: s => `
-      <p>${esc(s.name)}은 주차가 가능한 매장으로 등록돼 있습니다.
+      <p>${esc(s.name)}${josa(s.name, '은', '는')} 주차가 가능한 매장으로 등록돼 있습니다.
       주차 대수와 무료 여부는 매장 사정에 따라 달라질 수 있습니다.</p>
       ${s.directions ? `<p><b>찾아오는 길</b><br>${esc(s.directions)}</p>` : ''}
       ${s.roadAddress ? `<p><b>주소</b><br>${esc(s.roadAddress)}</p>` : ''}`,
@@ -230,19 +242,19 @@ export function buildFaq(store: any): Array<{ q: string; a: string }> {
   if (store.roadAddress || store.directions) {
     const where = [store.roadAddress, store.directions ? String(store.directions).replace(/\s+/g, ' ').slice(0, 110) : '']
       .filter(Boolean).join(' / ');
-    faq.push({ q: `${name}은 어디에 있나요?`, a: where });
+    faq.push({ q: `${name}${josa(name, '은', '는')} 어디에 있나요?`, a: where });
   }
   if (conv.some(c => /주차/.test(c))) {
     faq.push({
       q: '주차할 수 있나요?',
-      a: `${name}은 주차가 가능한 매장으로 네이버 플레이스에 등록되어 있습니다. 주차 대수와 무료 여부는 매장에 확인하시는 편이 정확합니다.`,
+      a: `${name}${josa(name, '은', '는')} 주차가 가능한 매장으로 네이버 플레이스에 등록되어 있습니다. 주차 대수와 무료 여부는 매장에 확인하시는 편이 정확합니다.`,
     });
   }
   if ((store.menus?.length ?? 0) > 0) {
     const names = store.menus.slice(0, 3).map((m: any) => m.name).filter(Boolean).join(', ');
     faq.push({
       q: '메뉴와 가격은 어떻게 되나요?',
-      a: `${name}이(가) 안내하는 메뉴는 ${names} 등입니다. 가격과 판매 여부는 매장 사정에 따라 달라질 수 있어 방문 전 전화로 확인하시는 편이 정확합니다.`,
+      a: `${name}${josa(name, '이', '가')} 안내하는 메뉴는 ${names} 등입니다. 가격과 판매 여부는 매장 사정에 따라 달라질 수 있어 방문 전 전화로 확인하시는 편이 정확합니다.`,
     });
   }
   if (store.seoMetrics?.isBizHourMissing === false) {
