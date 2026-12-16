@@ -58,3 +58,46 @@ cd worker && node --experimental-sqlite tests/interpiad-lead.cjs
 - 기존 11종(collection·search·failures·resolve-url·cache-db·ordered-list·rank-observation·
   rank-public-summary·ai-rank·ai-hero-prompt·ai-notify) 전부 통과
 - `wrangler deploy --dry-run` 성공(1,100 KiB / gzip 199 KiB)
+
+## 6. 배포·라이브 검증 (2026-12-16 20:30 KST)
+
+배포 경로: `git push origin master` → Cloudflare Workers Builds 자동 배포(푸시 후 약 50초에 라이브 반영 확인).
+
+| 커밋 | 내용 |
+|---|---|
+| `0a941e4` | 퍼널·API·미리보기 보강·시험 3종 |
+| `24c4829` | 미리보기 Q&A 조사(은/는) 수정 |
+| `25bbab9` | 네이버 썸네일 축소(`?type=f300_300`)·카드 레이아웃 |
+| `004aee3` | 사진 `referrerpolicy="no-referrer"`(blogfiles 403 회피) |
+| `52e15d1` | 안심번호(0507-…) 등 실제 전화번호 형식 허용 |
+| `4745c71` | 접수 문장 조사(1년으로) 수정 |
+
+라이브 확인(실측):
+
+- `GET https://dongbiz.com/api/interpiad-plans` → 200, 상품 3종·연락처
+- `GET https://dongbiz.com/p/2058645213` → 200, **`x-robots-tag: noindex, nofollow`** + 메타 noindex, 사진 5장, FAQ 5문항, LocalBusiness+FAQPage
+- 결과 화면(`/?shareId=ri44kv12`)에 퍼널 렌더 → 미리보기 3장·인라인 iframe·카드 3종·신청 폼
+- 실제 신청 1건: 접수번호 `a5e47dad`, “정식 홈페이지 제작 · 498,000원 / 1년으로 접수”, 공식 연락처 3종 노출
+- D1(`dongbiz-db`) `interpiad_leads` 테이블이 첫 신청 때 자동 생성 → 정상 저장 확인 후 **시험 리드 2건 삭제(잔여 0건)**
+- 라우트 스모크: `/`, `/llms.txt`, `/rank`, `/cost`, `/api/ai/keywords`, `/p/{id}` 전부 200
+
+스크린샷(REPORTS/):
+
+- `ai-intro-funnel-funnel-20261216.png` — 퍼널 상단(사진·요약·카드)
+- `ai-intro-funnel-iframe-20261216.png` — “여기서 바로 보기” 인라인 미리보기
+- `ai-intro-funnel-form-20261216.png` — 패키지 카드·신청 폼
+- `ai-intro-funnel-done-20261216.png` — 접수 확인서(캡처 시점 문구 “1년로” → 이후 “1년으로”로 수정, 시험이 고정)
+
+### 라이브에서 발견해 고친 것
+
+1. **안심번호 거부**: 신청 폼이 네이버 안심번호(`0507-1342-1035`, 12자리)를 기본값으로 채우는데 서버가 11자리까지만 받아 신청이 거부되였다. 실제 형식(8~13자리, 1588·0507 포함)으로 고침.
+2. **blogfiles 사진 빈 칸**: `blogfiles.pstatic.net` 사진은 Referer가 있으면 403. `referrerpolicy="no-referrer"`를 붙여 해결(창의 배경이미지로는 지정 불가 → `<img>`로 전환).
+3. **모바일 무게**: Naver 원본 사진이 장당 8~9MB. `?type=f300_300`으로 197KB까지 줄임.
+4. **조사 오타**: “닭한마리은 / 1년로” → “닭한마리는 / 1년으로” (받침 판정 헬퍼).
+
+## 7. 남은 것
+
+- 텔레그램·구글시트 알림은 코드 경로를 연결했고, 시험 신청 2건이 해당 채널로 발송되였다(실제 수신 여부는 이 환경에서 확인 불가).
+- 정식 공개(noindex 해제)는 이번 작업 범위 밖이다. 신청 확인 → 사진·정보 권리 확인 → `minisite.ts`의 NOINDEX와 `/p` 라우트 헤더를 걷어내는 별도 단계로 진행해야 한다.
+- 결제 연동은 없다. 접수만 받고 상담 후 안내하는 흐름이다.
+
