@@ -129,6 +129,12 @@ const baseLead = {
   assert.equal(mailRow.place_id, null, '빈 placeId는 NULL');
   assert.equal(mailRow.share_id, null);
 
+  // 네이버 플레이스에서 긁어온 안심번호(0507-…)도 그대로 접수된다(라이브에서 거부됐던 입력).
+  res = await post({ ...baseLead, contact: '0507-1342-1035' }, '203.0.113.13');
+  body = await res.json();
+  assert.equal(res.status, 200);
+  assert.equal(db.prepare('SELECT contact FROM interpiad_leads WHERE id = ?').get(body.leadId).contact, '050713421035');
+
   // ── 3) 화면 우회 요청 거부 ───────────────────────────────────────────────
   const rejects = [
     [{ ...baseLead, plan: 'premium' }, /패키지/],
@@ -147,7 +153,7 @@ const baseLead = {
     assert.match(b.error, pattern);
   }
   const countAfterRejects = db.prepare('SELECT COUNT(*) AS n FROM interpiad_leads').get().n;
-  assert.equal(countAfterRejects, 2, '거부된 요청은 저장되지 않는다');
+  assert.equal(countAfterRejects, 3, '거부된 요청은 저장되지 않는다');
 
   // ── 4) 저장 실패해도 접수는 유지된다(알림이 마지막 안전망) ────────────────
   const brokenEnv = { DB: { prepare() { throw new Error('D1 down'); } } };
@@ -173,8 +179,13 @@ const baseLead = {
   assert.equal(interpiad.normalizePhone('010-1234-5678'), '01012345678');
   assert.equal(interpiad.normalizePhone('+82 10-1234-5678'), '01012345678');
   assert.equal(interpiad.normalizePhone('02-123-4567'), '021234567');
+  assert.equal(interpiad.normalizePhone('031-123-4567'), '0311234567');
+  // 네이버 안심번호(12자리)와 대표번호(8자리)도 실제 연락처다.
+  assert.equal(interpiad.normalizePhone('0507-1342-1035'), '050713421035');
+  assert.equal(interpiad.normalizePhone('1588-1234'), '15881234');
   assert.equal(interpiad.normalizePhone('12345'), null);
   assert.equal(interpiad.normalizePhone('010-12-34'), null);
+  assert.equal(interpiad.normalizePhone('99999999999999'), null);
 
   // 고객이 넣은 문자열이 알림에서 줄바꿈으로 위장한 항목을 만들지 못한다.
   const evil = interpiad.validateLead({

@@ -100,12 +100,18 @@ export type LeadValidation =
   | { ok: true; lead: Omit<InterpiadLead, 'createdAt'> }
   | { ok: false; error: string };
 
-/** 전화번호는 숫자만 남긴다. 02-123-4567 / 010-1234-5678 / +82 10-1234-5678을 모두 받는다. */
+/**
+ * 전화번호는 숫자만 남긴다. 받아야 하는 실제 번호 범위:
+ *   010-1234-5678(휴대폰 11자리) · 02-123-4567(서울 9~10) · 031-123-4567(지역 10~11)
+ *   · 1588-1234(대표번호 8) · **0507-1342-1035(네이버 안심번호 12자리)**
+ * 안심번호를 빼면 네이버 플레이스에서 긁어온 연락지를 폼 기본값으로 미리 채워 두고도
+ * 신청이 거부된다(실제로 라이브에서 겪었다).
+ */
 export function normalizePhone(raw: string): string | null {
   let digits = String(raw || '').replace(/[^0-9]/g, '');
   if (digits.startsWith('82')) digits = '0' + digits.slice(2);
-  if (digits.length < 9 || digits.length > 11) return null;
-  if (!/^0[0-9]{8,10}$/.test(digits)) return null;
+  if (digits.length < 8 || digits.length > 13) return null;
+  if (!/^0[0-9]{7,12}$/.test(digits) && !/^1[5-9][0-9]{2}[0-9]{4,8}$/.test(digits)) return null;
   return digits;
 }
 
