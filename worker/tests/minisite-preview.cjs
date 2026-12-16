@@ -30,7 +30,7 @@ function vm(file) {
   return mod.exports;
 }
 
-const { renderMiniHome, renderMiniTopic, buildFaq, josa } = vm(path.join(root, 'src', 'minisite.ts'));
+const { renderMiniHome, renderMiniTopic, buildFaq, josa, photoSrc } = vm(path.join(root, 'src', 'minisite.ts'));
 
 const PHOTOS = [
   'https://phinf.pstatic.net/place/1.jpg',
@@ -130,4 +130,10 @@ const unsafe = renderMiniHome({ ...full, samplePhotos: ['javascript:alert(1)', '
 assert.equal((unsafe.match(/<img /g) || []).length, 1);
 assert.match(unsafe, /phinf\.pstatic\.net\/place\/1\.jpg/);
 
-console.log('AI 소개페이지 미리보기 시험 통과: noindex·사진 5장·JSON-LD 일치·Q&A 동기화·빈 데이터 회피·신청 CTA');
+// 사진 URL은 https만, 네이버 원본 이미지는 목록용으로 줄여서 싣는다(8.9MB → 197KB 실측).
+assert.equal(photoSrc('https://ldb-phinf.pstatic.net/a/b.jpg'), 'https://ldb-phinf.pstatic.net/a/b.jpg?type=f300_300');
+assert.equal(photoSrc('https://blogfiles.pstatic.net/a/b.jpg/1089x788'), 'https://blogfiles.pstatic.net/a/b.jpg/1089x788');
+assert.equal(photoSrc('https://ldb-phinf.pstatic.net/a/b.jpg?x=1'), 'https://ldb-phinf.pstatic.net/a/b.jpg?x=1');
+assert.match(renderMiniHome({ ...full, samplePhotos: ['https://ldb-phinf.pstatic.net/a/b.jpg'] }, []), /b\.jpg\?type=f300_300/);
+
+console.log('AI 소개페이지 미리보기 시험 통과: noindex·사진 5장·JSON-LD 일치·Q&A 동기화·빈 데이터 회피·신청 CTA·썸네일 축소');

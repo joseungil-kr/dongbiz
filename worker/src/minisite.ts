@@ -42,6 +42,16 @@ export function josa(word: string, withBatchim: string, withoutBatchim: string):
   return (code - 0xac00) % 28 === 0 ? withoutBatchim : withBatchim;
 }
 
+/**
+ * 네이버 썸네일은 원본이 수 MB다(실측 8.9MB → 300px 썸네일 197KB). 모바일에서 이 페이지는
+ * 사진 5장을 부르므로 원본을 그대로 걸면 몇십 MB가 된다. ldb-phinf 호스트는 `?type=f300_300`으로
+ * 줄어든 이미지를 준다. blogfiles 등 다른 호스트는 이 파라미터를 404로 돌려주므로 건드리지 않는다.
+ */
+export function photoSrc(url: string, size = 300): string {
+  if (!/^https:\/\/ldb-phinf\.pstatic\.net\//.test(url) || url.includes('?')) return url;
+  return `${url}?type=f${size}_${size}`;
+}
+
 /** 상세설명을 그대로 싣지 않는다 — 플레이스와 중복 콘텐츠가 된다. 문장 단위로 끊어 재구성한다. */
 function sentences(text: string, limit = 4): string[] {
   return String(text || '')
@@ -329,7 +339,7 @@ export function renderMiniHome(store: any, topics: Topic[]): string {
 </header>
 
 ${photos.length ? `<div class="gallery${photos.length >= 3 ? ' hero3' : ''}">${photos
-    .map((u, i) => `<img src="${esc(u)}" alt="${esc(store.name)} 사진 ${i + 1}" loading="${i === 0 ? 'eager' : 'lazy'}" decoding="async">`)
+    .map((u, i) => `<img src="${esc(photoSrc(u))}" alt="${esc(store.name)} 사진 ${i + 1}" loading="${i === 0 ? 'eager' : 'lazy'}" decoding="async">`)
     .join('')}</div>` : ''}
 
 ${intro.length ? `<h2>어떤 곳인가요</h2>${intro.map(t => `<p>${esc(t)}</p>`).join('')}` : ''}

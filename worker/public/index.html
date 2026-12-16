@@ -1194,6 +1194,10 @@
     }
     const iescHtml = (s) => String(s == null ? '' : s)
       .replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    // 미리보기 썸네일: ldb-phinf 원본은 수 MB라 목록용으로 줄인다(실측 8.9MB → 197KB).
+    // blogfiles 등 다른 호스트는 이 파라미터를 404로 돌려주므로 건드리지 않는다.
+    const ithumb = (u) => (/^https:\/\/ldb-phinf\.pstatic\.net\//.test(u) && !u.includes('?'))
+      ? u + '?type=f300_300' : u;
 
     async function renderAiIntroFunnel(my, data) {
       if (IS_REPORT) return; // 관리자 리포트 문서에는 판매 카드를 넣지 않는다.
@@ -1217,12 +1221,10 @@
           onclick="selectInterpiadPlan(this)">
           <input type="radio" name="interpiadPlan" value="${iescHtml(p.id)}" class="sr-only" ${i === 0 ? 'checked' : ''}>
           <div class="flex items-start justify-between gap-3">
-            <div class="min-w-0">
-              <span class="text-[11px] font-bold text-slate-500">${iescHtml(p.term)}</span>
-              <h4 class="font-black text-slate-900 text-base leading-snug">${iescHtml(p.name)}</h4>
-            </div>
+            <h4 class="font-black text-slate-900 text-base leading-snug min-w-0">${iescHtml(p.name)}</h4>
             <span class="shrink-0 font-black text-slate-900 text-lg whitespace-nowrap">${iescHtml(p.priceLabel)}</span>
           </div>
+          <span class="block mt-0.5 text-[11px] font-bold text-slate-500">${iescHtml(p.term)}</span>
           <p class="text-xs text-slate-500 mt-1 leading-relaxed">${iescHtml(p.tagline)}</p>
           <ul class="mt-2 space-y-0.5 text-[11.5px] text-slate-600 leading-relaxed">
             ${(p.features || []).map(f => `<li>· ${iescHtml(f)}</li>`).join('')}
@@ -1253,7 +1255,7 @@
             </div>
             <div class="flex flex-col sm:flex-row gap-4">
               ${photos.length ? `<div class="grid grid-cols-3 gap-1.5 sm:w-[46%] shrink-0">${photos.map((u, i) =>
-                `<div class="aspect-square rounded-xl bg-slate-100 bg-cover bg-center" style="background-image:url('${iescHtml(u)}')" role="img" aria-label="${iescHtml(my.name)} 사진 ${i + 1}"></div>`).join('')}</div>` : ''}
+                `<div class="aspect-square rounded-xl bg-slate-100 bg-cover bg-center" style="background-image:url('${iescHtml(ithumb(u))}')" role="img" aria-label="${iescHtml(my.name)} 사진 ${i + 1}"></div>`).join('')}</div>` : ''}
               <div class="min-w-0 flex-1">
                 <p class="text-[11px] font-bold text-slate-500 mb-0.5">${iescHtml(my.category || '')}</p>
                 <p class="font-black text-slate-900 text-base mb-1">${iescHtml(my.name)}</p>
