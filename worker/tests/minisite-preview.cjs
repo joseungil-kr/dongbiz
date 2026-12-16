@@ -73,7 +73,7 @@ const imgCount = (html.match(/<img /g) || []).length;
 assert.equal(imgCount, 5, '수집 사진 5장이 모두 렌더된다');
 assert.match(html, /alt="백세보리밥 닭한마리 사진 1"/);
 assert.match(html, /<img src="https:\/\/phinf\.pstatic\.net\/place\/1\.jpg"[^>]*loading="eager"/);
-assert.match(html, /loading="lazy"/, '첫 장 이후는 지연 로드');
+assert.match(html, /loading="lazy"[^>]*referrerpolicy="no-referrer"/, 'Referer가 있으면 403나는 blogfiles 사진 때문에 no-referrer가 필요하다');
 
 const blocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)].map(m => JSON.parse(m[1]));
 const business = blocks.find(b => b['@type'] === 'LocalBusiness');
