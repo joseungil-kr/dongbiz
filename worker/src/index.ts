@@ -15,6 +15,7 @@ import { notify, logDiagnosisToSheet, sendCustomerEmail, NotifyEnv } from './not
 import { GUIDES, GUIDE_BY_SLUG } from './guides';
 import { renderAdsPage, renderBlogPage, renderKeywordVolumePage, siteFooter, siteNav, SITE_FOOTER_CSS, SITE_NAV_CSS } from './pages';
 import { pickTopics, renderMiniHome, renderMiniTopic } from './minisite';
+import { INTERPIAD_CONTACT, INTERPIAD_PLANS, insertLead, leadNotification, validateLead } from './interpiad';
 import { getKeywordVolumes, lookupKeywordVolume, describeVolume, autocomplete, brandVariants, brandCore, normalizeKeyword, SearchAdError, SearchAdEnv } from './searchad';
 
 export interface Env extends NotifyEnv, SearchAdEnv {
@@ -986,6 +987,73 @@ app.get('/api/lead-click', async (c) => {
   return c.json({ success: true });
 });
 
+// ---- 인터피아드 패키지 신청 접수 (2026-12-16) ----------------------------------
+// 진단 결과 화면의 "내 매장을 AI 검색 추천에 나오게 해보세요" 전환 퍼널이 호출한다.
+// 상품 정의·검증은 src/interpiad.ts 한 곳에 있다 — 화면과 서버가 같은 가격을 말하게 하려는 것.
+app.get('/api/interpiad-plans', (c) => {
+  // 가격은 자주 바뀌지 않는다. 목록은 하루, 화면은 그보다 짧게 캐시해도 무방하다.
+  c.header('Cache-Control', 'public, max-age=600');
+  return c.json({ success: true, plans: INTERPIAD_PLANS, contact: INTERPIAD_CONTACT });
+});
+
+app.post('/api/interpiad-lead', async (c) => {
+  const body = await c.req.json().catch(() => null);
+  const checked = validateLead(body);
+  if (!checked.ok) return c.json({ error: checked.error }, 400);
+  const lead = checked.lead;
+
+  // 신청 폼은 사람이 한 번 누르는 자리다. 같은 IP에서 하루 20건이면 정상 사용자는 닿지 않는다.
+  // D1 쓰기 한도(무료 10만 rows/day)를 자동 요청으로 태우지 않기 위한 보호이기도 하다.
+  const ip = c.req.header('CF-Connecting-IP') || 'unknown';
+  const kstDay = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 10);
+  const withinLimit = await consumeCounter(c.env, `interpiad-lead:${kstDay}:${ip}`, 20, 24 * 3600);
+  if (!withinLimit) {
+    return c.json({ error: '신청이 너무 많습니다. 잠시 후 010-2490-0555로 연락 주세요.' }, 429);
+  }
+
+  const db = c.env.DB;
+  let saved = false;
+  if (db) {
+    try {
+      await insertLead(db, lead);
+      saved = true;
+    } catch (err) {
+      // 저장이 실패해도 알림은 보낸다. 텔레그램이 마지막 안전망이다.
+      console.error('인터피아드 신청 저장 실패:', err);
+    }
+  }
+
+  c.executionCtx.waitUntil(Promise.all([
+    notify(c.env, leadNotification(lead)),
+    logDiagnosisToSheet(c.env, {
+      type: 'interpiad_lead',
+      timestamp: new Date().toISOString(),
+      placeName: lead.storeName,
+      placeId: lead.placeId,
+      plan: lead.plan.name,
+      planPrice: lead.plan.price,
+      contact: lead.contact,
+      contactKind: lead.contactKind,
+      memo: lead.memo,
+      shareId: lead.shareId,
+      leadId: lead.leadId,
+      saved,
+    }),
+  ]));
+
+  // 화면이 자기 문구를 만들지 않도록 접수 결과와 연락처를 함께 돌려준다.
+  return c.json({
+    success: true,
+    leadId: lead.leadId,
+    saved,
+    plan: {
+      id: lead.plan.id, name: lead.plan.name, price: lead.plan.price,
+      priceLabel: lead.plan.priceLabel, term: lead.plan.term,
+    },
+    contact: INTERPIAD_CONTACT,
+  });
+});
+
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
@@ -1162,15 +1230,18 @@ async function miniSite(c: any, slug?: string) {
   const placeId = c.req.param('placeId');
   if (!/^[1-9]\d{6,11}$/.test(placeId)) return c.text('잘못된 주소입니다.', 400);
 
+  // 메타 태그(noindex)에 더해 헤더로도 막는다. 미리보기 URL이 외부에 붙여넣어져도
+  // 검색엔진이 색인할 수 없어야 한다 — 이 페이지의 사진·정보는 아직 권리 확인 전이다.
+  const noindexHeaders = { 'X-Robots-Tag': 'noindex, nofollow' };
   try {
     const store = await cachedPlace(c.env, placeId);
     const topics = await pickTopics(store);
-    if (!slug) return c.html(renderMiniHome(store, topics));
+    if (!slug) return c.html(renderMiniHome(store, topics), 200, noindexHeaders);
 
     const topic = topics.find(t => t.slug === slug);
     // 데이터가 없어서 안 만든 주제는 존재하지 않는 페이지다. 빈 페이지를 내주면 그게 저품질이다.
     if (!topic) return c.redirect(`/p/${placeId}`, 302);
-    return c.html(renderMiniTopic(store, topic, topics));
+    return c.html(renderMiniTopic(store, topic, topics), 200, noindexHeaders);
   } catch (err: any) {
     console.error('미니홈피 생성 실패:', err);
     return c.text('매장 정보를 불러오지 못했습니다.', 500);

@@ -447,6 +447,12 @@
         </div>
       </div>
 
+      <!-- AI 소개페이지 전환 퍼널 (2026-12-16). 진단에 쓰인 매장 정보로 만든 /p/{placeId}
+           미리보기를 상품으로 보여주고 인터피아드 패키지 신청으로 연결한다(내용은
+           renderAiIntroFunnel()이 채운다). 미리보기는 noindex 상태로만 열리고,
+           정식 공개는 신청 확인 후에 진행한다는 사실을 화면에 명시한다. -->
+      <div id="aiIntroFunnel" class="hidden mt-8 pt-8 border-t border-slate-200"></div>
+
       <!-- AI 주기 방문 유도 (2026-12-14). 예전 "항목별 개선 방법, 메일로 바로 보내드립니다"
            입력 폼(이메일 + 수집 동의 체크)을 걷어낸 자리다. 이메일을 받지 않고, 2일에 한 번
            AI 비서가 순위·개선 항목을 추적하도록 유도한다(내용은 renderAiVisitCta()가 채운다).
@@ -1150,6 +1156,298 @@
         </div>`;
       box.classList.remove('hidden');
     }
+    // ── AI 소개페이지 전환 퍼널 (2026-12-16) ─────────────────────────────────
+    // 진단이 끝난 매장의 수집 정보로 만든 /p/{placeId} 미리보기를 그대로 상품으로 보여주고,
+    // 인터피아드 패키지(1,000원 / 498,000원/년 / 990,000원/년) 신청으로 연결한다.
+    //
+    // 상품명·가격은 worker/src/interpiad.ts가 원본이다. 화면은 /api/interpiad-plans로
+    // 그 값을 받아 카드를 만들고, 실패할 때만 아래 FALLBACK을 쓴다(가격을 두 곳에 적어두면
+    // 언젠가 한쪽만 고쳐져 화면이 다른 금액을 말하게 된다).
+    //
+    // 안전선: 미리보기는 noindex이고(/p 라우트 헤더 + 메타 태그) 정식 공개는 신청 확인 후에만 한다.
+    const INTERPIAD_FALLBACK = {
+      plans: [
+        { id: 'ai_intro', name: 'AI 소개페이지 개설', priceLabel: '1,000원', term: '1페이지 · 1회',
+          tagline: '방금 만든 이 소개페이지 그대로, 검색에 나오게',
+          features: ['진단에 쓰인 매장 정보·사진으로 1페이지 개설', '검색엔진 등록(색인 요청)까지 진행', '메뉴·편의시설·찾아오는 길 정리', '개설 후 수정 1회 무료'] },
+        { id: 'homepage', name: '정식 홈페이지 제작', priceLabel: '498,000원', term: '1년',
+          tagline: '내 가게 이름으로 된 홈페이지',
+          features: ['전용 주소(도메인) 연결', '소개·메뉴·오시는 길 등 10페이지 내외', '모바일 화면 최적화', '연 12회 업데이트(매월 1회)', '검색 등록·관리 대행'] },
+        { id: 'full', name: '풀패키지', priceLabel: '990,000원', term: '1년 · 연 12회(매월 페이지 업데이트·포스팅 1건, 동영상 1편)',
+          tagline: '홈페이지 + 블로그 + 정적페이지 + 동영상',
+          features: ['홈페이지 제작(정식 홈페이지 패키지 포함)', '블로그 운영: 연 12회(매월 포스팅 1건)', '정적페이지: 연 12회(매월 페이지 업데이트 1건)', '동영상: 연 12회(매월 1편)', '채널 통합 관리·보고'] },
+      ],
+      contact: { phone: '010-2490-0555', tel: '01024900555', email: 'interpiad@gmail.com', site: 'https://interpiad.com' },
+    };
+    let interpiadCatalog = null;
+    async function loadInterpiadCatalog() {
+      if (interpiadCatalog) return interpiadCatalog;
+      try {
+        const res = await fetch('/api/interpiad-plans');
+        const data = await res.json();
+        interpiadCatalog = (data && data.success && Array.isArray(data.plans) && data.plans.length)
+          ? data : INTERPIAD_FALLBACK;
+      } catch (e) {
+        interpiadCatalog = INTERPIAD_FALLBACK;
+      }
+      return interpiadCatalog;
+    }
+    const iescHtml = (s) => String(s == null ? '' : s)
+      .replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+    async function renderAiIntroFunnel(my, data) {
+      if (IS_REPORT) return; // 관리자 리포트 문서에는 판매 카드를 넣지 않는다.
+      const box = document.getElementById('aiIntroFunnel');
+      if (!box || !my || !my.placeId) return;
+
+      const catalog = await loadInterpiadCatalog();
+      const plans = catalog.plans;
+      const contact = catalog.contact || INTERPIAD_FALLBACK.contact;
+      const previewUrl = `/p/${my.placeId}`;
+      const photos = (my.samplePhotos || []).filter(u => typeof u === 'string' && /^https:\/\//.test(u)).slice(0, 3);
+      const menuLine = (my.menus && my.menus.length)
+        ? my.menus.slice(0, 3).map(m => m.name + (m.price ? ' ' + Number(m.price).toLocaleString() + '원' : '')).join(' · ')
+        : '';
+      const convLine = (my.conveniences || []).slice(0, 4).join(' · ');
+      const storePhone = (my.phone || '').replace(/[^0-9]/g, '');
+      const kwLabel = (data && !data.isDirectCompare ? (data.targetKeyword || '') : '').trim();
+
+      const planCards = plans.map((p, i) => `
+        <label data-plan-card class="block cursor-pointer rounded-2xl border-2 ${i === 0 ? 'border-blue-600 bg-blue-50/40' : 'border-slate-200 bg-white'} p-4 transition"
+          onclick="selectInterpiadPlan(this)">
+          <input type="radio" name="interpiadPlan" value="${iescHtml(p.id)}" class="sr-only" ${i === 0 ? 'checked' : ''}>
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <span class="text-[11px] font-bold text-slate-500">${iescHtml(p.term)}</span>
+              <h4 class="font-black text-slate-900 text-base leading-snug">${iescHtml(p.name)}</h4>
+            </div>
+            <span class="shrink-0 font-black text-slate-900 text-lg whitespace-nowrap">${iescHtml(p.priceLabel)}</span>
+          </div>
+          <p class="text-xs text-slate-500 mt-1 leading-relaxed">${iescHtml(p.tagline)}</p>
+          <ul class="mt-2 space-y-0.5 text-[11.5px] text-slate-600 leading-relaxed">
+            ${(p.features || []).map(f => `<li>· ${iescHtml(f)}</li>`).join('')}
+          </ul>
+        </label>`).join('');
+
+      box.innerHTML = `
+        <div class="rounded-3xl border border-blue-100 bg-blue-50/40 p-6 md:p-7 text-left">
+          <div class="flex items-start gap-3 mb-5">
+            <div class="w-11 h-11 shrink-0 rounded-2xl bg-slate-900 flex items-center justify-center"><i class="fa-solid fa-wand-magic-sparkles text-white"></i></div>
+            <div class="min-w-0">
+              <h3 class="text-lg md:text-xl font-black text-slate-900 mb-1">내 매장을 AI 검색 추천에 나오게 해보세요</h3>
+              <p class="text-sm text-slate-600 leading-relaxed">
+                손님이 네이버 지도만 보는 시대가 아닙니다. “${kwLabel ? iescHtml(kwLabel) : '지역 + 업종'}”처럼 AI에게 물으면,
+                AI는 그 질문에 <b class="text-slate-900">인용할 만한 페이지가 있는 매장</b>을 먼저 꺼냅니다.
+                방금 진단에 쓰인 매장 정보로 그 페이지를 만들어 두면, 광고비 없이도 후보에 오를 자리가 생깁니다.
+              </p>
+            </div>
+          </div>
+
+          <!-- ① 미리보기: 방금 만든 페이지를 그대로 보여준다 -->
+          <div class="bg-white rounded-2xl border border-slate-200 p-4 md:p-5 mb-5">
+            <div class="flex items-center justify-between gap-2 flex-wrap mb-3">
+              <h4 class="font-black text-slate-900 text-sm">미리보기 · 지금 이렇게 만들어져 있습니다</h4>
+              <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                <i class="fa-solid fa-eye-slash text-[10px]"></i> 검색 비노출(noindex) 상태
+              </span>
+            </div>
+            <div class="flex flex-col sm:flex-row gap-4">
+              ${photos.length ? `<div class="grid grid-cols-3 gap-1.5 sm:w-[46%] shrink-0">${photos.map((u, i) =>
+                `<div class="aspect-square rounded-xl bg-slate-100 bg-cover bg-center" style="background-image:url('${iescHtml(u)}')" role="img" aria-label="${iescHtml(my.name)} 사진 ${i + 1}"></div>`).join('')}</div>` : ''}
+              <div class="min-w-0 flex-1">
+                <p class="text-[11px] font-bold text-slate-500 mb-0.5">${iescHtml(my.category || '')}</p>
+                <p class="font-black text-slate-900 text-base mb-1">${iescHtml(my.name)}</p>
+                <p class="text-xs text-slate-600 leading-relaxed mb-2">${iescHtml(my.roadAddress || '')}</p>
+                <div class="space-y-1 text-[11.5px] text-slate-600 leading-relaxed">
+                  ${menuLine ? `<p><b class="text-slate-800">메뉴</b> ${iescHtml(menuLine)}</p>` : ''}
+                  ${convLine ? `<p><b class="text-slate-800">편의</b> ${iescHtml(convLine)}</p>` : ''}
+                  ${storePhone ? `<p><b class="text-slate-800">전화</b> ${iescHtml(my.phone)}</p>` : ''}
+                </div>
+                <div class="flex flex-wrap items-center gap-2 mt-3">
+                  <a href="${previewUrl}" target="_blank" rel="noopener" class="inline-flex items-center px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl transition">
+                    <i class="fa-solid fa-up-right-from-square mr-1.5 text-[10px]"></i> 미리보기 새 창으로 열기
+                  </a>
+                  <button type="button" onclick="toggleInlinePreview(this)" class="inline-flex items-center px-3.5 py-2 bg-white border border-slate-300 text-xs font-bold text-slate-700 rounded-xl hover:border-blue-400 hover:text-blue-700 transition">
+                    <i class="fa-solid fa-mobile-screen mr-1.5 text-[10px]"></i> 여기서 바로 보기
+                  </button>
+                </div>
+              </div>
+            </div>
+            <!-- iframe은 버튼을 눌렀을 때만 로드한다(진단 화면 로딩을 무겁게 하지 않는다) -->
+            <div id="inlinePreviewWrap" class="hidden mt-4">
+              <div class="rounded-2xl border border-slate-200 overflow-hidden bg-slate-50" style="height:520px">
+                <iframe id="inlinePreviewFrame" title="${iescHtml(my.name)} AI 소개페이지 미리보기" class="w-full h-full" loading="lazy" referrerpolicy="no-referrer"></iframe>
+              </div>
+              <p class="text-[11px] text-slate-500 mt-2">미리보기 페이지는 검색엔진에 등록되지 않은 상태이며, 신청·확인 후 정식 공개로 바뀝니다.</p>
+            </div>
+          </div>
+
+          <!-- ② 패키지 선택 -->
+          <h4 class="font-black text-slate-900 text-sm mb-2">어디까지 맡기시겠습니까</h4>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3 mb-2">${planCards}</div>
+          <p class="text-[11px] text-slate-500 mb-5 leading-relaxed">
+            풀패키지의 “연 12회”는 <b class="text-slate-700">매달 페이지 업데이트 1건·포스팅 1건, 동영상 1편</b>을 뜻합니다.
+            부가세는 별도이며, 작업 범위는 상담 때 문서로 확정합니다.
+          </p>
+
+          <!-- ③ 신청 폼 -->
+          <form id="interpiadLeadForm" onsubmit="submitInterpiadLead(event)" class="bg-white rounded-2xl border border-slate-200 p-4 md:p-5">
+            <h4 class="font-black text-slate-900 text-sm mb-3">바로 신청하기</h4>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+              <label class="block">
+                <span class="text-[11px] font-bold text-slate-600">매장명</span>
+                <input type="text" id="leadStoreName" value="${iescHtml(my.name)}" readonly
+                  class="mt-1 w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700" />
+              </label>
+              <label class="block">
+                <span class="text-[11px] font-bold text-slate-600">연락처 (전화번호 또는 이메일)</span>
+                <input type="text" id="leadContact" value="${iescHtml(my.phone || '')}" inputmode="tel" required
+                  placeholder="010-0000-0000"
+                  class="mt-1 w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600" />
+              </label>
+            </div>
+            <label class="block mb-3">
+              <span class="text-[11px] font-bold text-slate-600">메모 (선택)</span>
+              <textarea id="leadMemo" rows="2" maxlength="1000" placeholder="예) 주차 안내와 단체석 사진도 같이 넣고 싶습니다"
+                class="mt-1 w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-sm text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600"></textarea>
+            </label>
+            <label class="flex items-start gap-2 text-[11px] text-slate-500 cursor-pointer mb-3 leading-relaxed">
+              <input type="checkbox" id="leadAgree" required class="mt-0.5 accent-blue-600" />
+              <span>상담·작업 진행을 위해 연락처를 수집·이용하는 데 동의합니다. 진행 목적 외에는 쓰지 않으며, 요청하시면 바로 파기합니다.</span>
+            </label>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="submit" id="leadSubmitBtn"
+                class="inline-flex items-center px-5 py-3 bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold rounded-xl shadow-lg shadow-blue-600/20 transition transform active:scale-95">
+                <i class="fa-solid fa-paper-plane mr-2 text-[11px]"></i> <span>이 패키지로 신청하기</span>
+              </button>
+              <span class="text-[11px] text-slate-500">결제는 담당자가 내용 확인 후 안내드립니다. 지금 돈이 나가지 않습니다.</span>
+            </div>
+            <p id="leadFormMsg" class="hidden mt-3 text-sm font-bold"></p>
+          </form>
+
+          <!-- ④ 접수 완료 -->
+          <div id="leadDone" class="hidden bg-white rounded-2xl border border-emerald-200 p-5"></div>
+        </div>`;
+
+      box.dataset.previewUrl = previewUrl;
+      // 신청 폼은 매장 정보를 전역에서 가져온다(카드 안의 읽기전용 입력값과 같은 출처).
+      window.__LAST_STORE__ = my;
+      box.classList.remove('hidden');
+    }
+
+    // 카드 선택 표시. Tailwind peer 변형에 기대지 않고 클래스를 직접 바꾼다(CDN 버전 차이 대비).
+    function selectInterpiadPlan(label) {
+      const box = document.getElementById('aiIntroFunnel');
+      if (!box) return;
+      const input = label.querySelector('input[name="interpiadPlan"]');
+      if (input) input.checked = true;
+      box.querySelectorAll('[data-plan-card]').forEach(card => {
+        const on = card === label;
+        card.className = 'block cursor-pointer rounded-2xl border-2 p-4 transition ' +
+          (on ? 'border-blue-600 bg-blue-50/40' : 'border-slate-200 bg-white');
+      });
+    }
+
+    function toggleInlinePreview(btn) {
+      const wrap = document.getElementById('inlinePreviewWrap');
+      const frame = document.getElementById('inlinePreviewFrame');
+      const box = document.getElementById('aiIntroFunnel');
+      if (!wrap || !frame || !box) return;
+      const opening = wrap.classList.contains('hidden');
+      wrap.classList.toggle('hidden');
+      if (opening) {
+        if (!frame.getAttribute('src')) frame.setAttribute('src', box.dataset.previewUrl || '');
+        btn.innerHTML = '<i class="fa-solid fa-xmark mr-1.5 text-[10px]"></i> 미리보기 접기';
+        wrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      } else {
+        btn.innerHTML = '<i class="fa-solid fa-mobile-screen mr-1.5 text-[10px]"></i> 여기서 바로 보기';
+      }
+    }
+
+    async function submitInterpiadLead(event) {
+      event.preventDefault();
+      const my = window.__LAST_STORE__ || null;
+      const btn = document.getElementById('leadSubmitBtn');
+      const msg = document.getElementById('leadFormMsg');
+      const checked = document.querySelector('input[name="interpiadPlan"]:checked');
+      if (!btn || !msg || !checked) return false;
+
+      const payload = {
+        storeName: (document.getElementById('leadStoreName') || {}).value || (my && my.name) || '',
+        placeId: (my && my.placeId) || '',
+        shareId: currentShareId || '',
+        plan: checked.value,
+        contact: (document.getElementById('leadContact') || {}).value || '',
+        memo: (document.getElementById('leadMemo') || {}).value || '',
+        agree: (document.getElementById('leadAgree') || {}).checked === true,
+        source: 'result',
+      };
+      if (!payload.agree) {
+        msg.className = 'mt-3 text-sm font-bold text-rose-600';
+        msg.textContent = '연락처 수집·이용에 동의해주세요.';
+        return false;
+      }
+
+      btn.disabled = true;
+      btn.classList.add('opacity-60');
+      msg.className = 'mt-3 text-sm font-bold text-slate-500';
+      msg.textContent = '신청을 접수하는 중입니다…';
+      try {
+        const res = await fetch('/api/interpiad-lead', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) throw new Error(data.error || '신청을 접수하지 못했습니다.');
+
+        // 접수 완료: 폼을 감추고 확인서로 바꾼다. 연락처는 서버가 준 공식 값을 쓴다.
+        const done = document.getElementById('leadDone');
+        const form = document.getElementById('interpiadLeadForm');
+        const c = data.contact || INTERPIAD_FALLBACK.contact;
+        if (form) form.classList.add('hidden');
+        if (done) {
+          done.classList.remove('hidden');
+          done.innerHTML = `
+            <div class="flex items-start gap-3">
+              <div class="w-10 h-10 shrink-0 rounded-2xl bg-emerald-100 flex items-center justify-center"><i class="fa-solid fa-check text-emerald-700"></i></div>
+              <div class="min-w-0">
+                <h4 class="font-black text-slate-900 text-base mb-1">신청이 접수되었습니다</h4>
+                <p class="text-sm text-slate-600 leading-relaxed mb-3">
+                  <b class="text-slate-900">${iescHtml(data.plan ? data.plan.name + ' · ' + data.plan.priceLabel + ' / ' + data.plan.term : '')}</b>로 접수했습니다.
+                  담당자가 내용을 확인하고 <b class="text-slate-900">영업일 1일 이내</b>에 연락드립니다. 결제는 상담 후에 진행합니다.
+                </p>
+                <div class="bg-slate-50 rounded-xl p-3 text-xs text-slate-600 leading-relaxed mb-3">
+                  ${data.saved ? `<p>접수번호 <b class="text-slate-900 font-mono">${iescHtml(String(data.leadId || '').slice(0, 8))}</b> — 상담 때 말씀해 주세요.</p>` : '<p>접수 내용이 담당자에게 전달되었습니다.</p>'}
+                  <p>남기신 연락처: <b class="text-slate-900">${iescHtml(payload.contact)}</b></p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                  <a href="tel:${iescHtml(c.tel || '')}" class="inline-flex items-center px-3.5 py-2 bg-slate-900 text-white text-xs font-bold rounded-xl">
+                    <i class="fa-solid fa-phone mr-1.5 text-[10px]"></i> ${iescHtml(c.phone || '')}
+                  </a>
+                  <a href="mailto:${iescHtml(c.email || '')}" class="inline-flex items-center px-3.5 py-2 bg-white border border-slate-300 text-xs font-bold text-slate-700 rounded-xl">
+                    <i class="fa-regular fa-envelope mr-1.5 text-[10px]"></i> ${iescHtml(c.email || '')}
+                  </a>
+                  <a href="${iescHtml(c.site || 'https://interpiad.com')}" target="_blank" rel="noopener" class="inline-flex items-center px-3.5 py-2 bg-white border border-slate-300 text-xs font-bold text-slate-700 rounded-xl">
+                    <i class="fa-solid fa-globe mr-1.5 text-[10px]"></i> interpiad.com
+                  </a>
+                </div>
+                <p class="text-[11px] text-slate-500 mt-3 leading-relaxed">
+                  미리보기 주소는 그대로 두었습니다. 상담 때 사진·문구 수정과 공개 범위를 함께 정리합니다.
+                </p>
+              </div>
+            </div>`;
+          done.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      } catch (err) {
+        msg.className = 'mt-3 text-sm font-bold text-rose-600';
+        msg.textContent = (err && err.message) || '신청을 접수하지 못했습니다. 잠시 후 다시 시도해 주세요.';
+        btn.disabled = false;
+        btn.classList.remove('opacity-60');
+      }
+      return false;
+    }
+
     // 결과 화면 맨 아래 AI 주기 방문 유도 (2026-12-14). 예전 이메일 리포트 신청 폼을 걷어낸 자리로,
     // 이메일을 받지 않고 2일에 한 번 순위·개선 항목을 추적하는 AI 예약으로 유도한다.
     // 복사되는 프롬프트는 위 AI 카드와 같은 buildAiPrompt()를 그대로 써서 문구가 어긋나지 않는다.
@@ -1873,6 +2171,9 @@
       renderAiPrompt('aiDailyPromptBox', my, data.isDirectCompare ? '' : (data.targetKeyword || ''));
       // 이메일 신청 폼을 걷어낸 자리에는 2일에 한 번 AI 주기 방문 유도를 놓는다(2026-12-14).
       renderAiVisitCta(my, data.isDirectCompare ? '' : (data.targetKeyword || ''));
+      // AI 소개페이지 미리보기 → 인터피아드 패키지 신청 퍼널(2026-12-16).
+      // 카드 가격은 서버(/api/interpiad-plans)에서 받아오므로 기다리지 않고 띄운 뒤 채운다.
+      renderAiIntroFunnel(my, data);
     }
   </script>
 </body>

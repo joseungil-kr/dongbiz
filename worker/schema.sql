@@ -190,3 +190,25 @@ CREATE TABLE IF NOT EXISTS edge_counters (
     expires_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_edge_counters_expires ON edge_counters (expires_at);
+
+-- 10. 인터피아드 패키지 신청 (2026-12-16). 진단 결과 화면의 "내 매장을 AI 검색 추천에 나오게
+-- 해보세요" 퍼널 리드. 상품명·가격은 src/interpiad.ts가 원본이고, 신청 시점 금액을 여기 남긴다
+-- (나중에 가격이 바뀌어도 그때 얼마에 신청했는지가 남아야 한다).
+-- Worker 첫 신청 때 같은 DDL을 자동 실행하므로 수동 적용 없이도 동작한다
+-- (수동 적용용 SQL: migrations/0007_interpiad_leads.sql).
+CREATE TABLE IF NOT EXISTS interpiad_leads (
+    id TEXT PRIMARY KEY,
+    share_id TEXT,
+    place_id TEXT,
+    store_name TEXT NOT NULL,
+    plan_id TEXT NOT NULL,           -- ai_intro | homepage | full
+    plan_name TEXT NOT NULL,
+    plan_price INTEGER NOT NULL,
+    contact TEXT NOT NULL,
+    contact_kind TEXT NOT NULL,      -- phone | email
+    memo TEXT,
+    source TEXT,
+    status TEXT NOT NULL DEFAULT 'new',
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_interpiad_leads_created ON interpiad_leads(created_at);
