@@ -1199,6 +1199,15 @@
     const ithumb = (u) => (/^https:\/\/ldb-phinf\.pstatic\.net\//.test(u) && !u.includes('?'))
       ? u + '?type=f300_300' : u;
 
+    // "1년로" → "1년으로". 받침이 없거나 ㄹ이면 '로', 그 외 받침이면 '으로'.
+    const ijosaRo = (s) => {
+      const c = String(s == null ? '' : s).replace(/[^\uAC00-\uD7A3A-Za-z0-9]/g, '').slice(-1);
+      const code = c.charCodeAt(0);
+      if (!c || Number.isNaN(code) || code < 0xac00 || code > 0xd7a3) return '로';
+      const jong = (code - 0xac00) % 28;
+      return (jong === 0 || jong === 8) ? '로' : '으로';
+    };
+
     async function renderAiIntroFunnel(my, data) {
       if (IS_REPORT) return; // 관리자 리포트 문서에는 판매 카드를 넣지 않는다.
       const box = document.getElementById('aiIntroFunnel');
@@ -1417,7 +1426,7 @@
               <div class="min-w-0">
                 <h4 class="font-black text-slate-900 text-base mb-1">신청이 접수되었습니다</h4>
                 <p class="text-sm text-slate-600 leading-relaxed mb-3">
-                  <b class="text-slate-900">${iescHtml(data.plan ? data.plan.name + ' · ' + data.plan.priceLabel + ' / ' + data.plan.term : '')}</b>로 접수했습니다.
+                  <b class="text-slate-900">${iescHtml(data.plan ? data.plan.name + ' · ' + data.plan.priceLabel + ' / ' + data.plan.term : '')}</b>${data.plan ? ijosaRo(data.plan.term) : ''} 접수했습니다.
                   담당자가 내용을 확인하고 <b class="text-slate-900">영업일 1일 이내</b>에 연락드립니다. 결제는 상담 후에 진행합니다.
                 </p>
                 <div class="bg-slate-50 rounded-xl p-3 text-xs text-slate-600 leading-relaxed mb-3">

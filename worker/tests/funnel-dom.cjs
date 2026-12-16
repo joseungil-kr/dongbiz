@@ -157,7 +157,7 @@ const store = {
   assert.ok(!done.classList.contains('hidden'), '접수 확인서가 보인다');
   assert.ok(form.classList.contains('hidden'), '신청 폼은 숨는다');
   assert.match(done.textContent, /신청이 접수되었습니다/);
-  assert.match(done.textContent, /정식 홈페이지 제작 · 498,000원 \/ 1년/);
+  assert.match(done.textContent, /정식 홈페이지 제작 · 498,000원 \/ 1년으로 접수했습니다/, '조사가 받침에 맞는다("1년로" 아님)');
   assert.match(done.textContent, /abcdef12/, '접수번호 앞 8자가 보인다');
   assert.match(done.textContent, /010-2490-0555/);
   const links = [...done.querySelectorAll('a')].map(a => a.getAttribute('href'));
