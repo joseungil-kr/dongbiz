@@ -5,7 +5,7 @@ import { LLMS_TXT } from './llms';
 import { readRankPublicSummary, refreshRankPublicSummary, retryRankPublicSummary } from './rank-public-summary';
 import { COST_URLS, renderCostHub, renderCostPage } from './cost-pages';
 import { cors } from 'hono/cors';
-import { cachedPlace } from './place-cache';
+import { cachedPlace, hasCachedDiagnosis, peekCachedPlace } from './place-cache';
 import { cacheGet, cachePut, consumeCounter, peekCounter } from './cache';
 import { CollectionError } from './collection';
 import { isStoreName, searchPlaceCandidates, collectSearchListing, SearchListing } from './place-search';
@@ -106,6 +106,45 @@ async function checkKeywordVolumeLimit(env: Env, ip: string): Promise<boolean> {
   const hour = toKST().toISOString().slice(0, 13);
   const key = `keyword-volume-limit:${hour}:${ip}`;
   return consumeCounter(env, key, KEYWORD_VOLUME_HOURLY_LIMIT, 60 * 60 + 60);
+}
+
+// ── /api/place 요청 한도 (2026-12-30) ─────────────────────────────────────────
+// 12-30 14:37~14:40 KST에 WARP IP 한 곳에서 /api/place 58건이 4분간 들어왔고, 그 대부분이
+// 캐시 미스라 네이버 상세 요청이 4분간 약 190건 몰렸다. 그 여파의 429 하나가 호스트 쿨다운을
+// 걸어 관계없는 매장 진단까지 연쇄 실패했다(handoffs/🔍-dongbiz-14-41-진단-실패-원인-조사).
+// 정상 진단은 보통 1~2건이므로 전체 한도는 넉넉히 두고, 네이버 상세를 새로 긁는
+// '캐시 미스'만 더 좁게 막는다 — 이미 캐시에 있는 매장은 전체 한도 안에서 자유롭게 조회된다.
+const PLACE_RATE_PER_MIN = 20;     // IP당 분당 전체 요청
+const PLACE_RATE_PER_HOUR = 120;   // IP당 시간당 전체 요청
+const PLACE_MISS_PER_MIN = 5;      // IP당 분당 캐시 미스(네이버 상세 수집) 요청
+const PLACE_MISS_PER_HOUR = 30;    // IP당 시간당 캐시 미스 요청
+
+type PlaceRateResult =
+  | { ok: true }
+  | { ok: false; retryAfterSec: number; window: 'minute' | 'hour'; scope: 'all' | 'miss' };
+
+/** ─ 1씩 세는 D1 카운터(edge_counters)로 /api/place 요청을 센다. 넘으면 남은 창 시간을 알려준다. */
+async function checkPlaceRateLimit(env: Env, ip: string, cacheHit: boolean): Promise<PlaceRateResult> {
+  const now = Date.now();
+  const minute = Math.floor(now / 60000);
+  const hour = Math.floor(now / 3600000);
+  const minRetry = Math.ceil((60000 - (now % 60000)) / 1000);
+  const hourRetry = Math.ceil((3600000 - (now % 3600000)) / 1000);
+  if (!(await consumeCounter(env, `place-rl:1m:${minute}:${ip}`, PLACE_RATE_PER_MIN, 120))) {
+    return { ok: false, retryAfterSec: minRetry, window: 'minute', scope: 'all' };
+  }
+  if (!(await consumeCounter(env, `place-rl:1h:${hour}:${ip}`, PLACE_RATE_PER_HOUR, 3660))) {
+    return { ok: false, retryAfterSec: hourRetry, window: 'hour', scope: 'all' };
+  }
+  if (!cacheHit) {
+    if (!(await consumeCounter(env, `place-rl-miss:1m:${minute}:${ip}`, PLACE_MISS_PER_MIN, 120))) {
+      return { ok: false, retryAfterSec: minRetry, window: 'minute', scope: 'miss' };
+    }
+    if (!(await consumeCounter(env, `place-rl-miss:1h:${hour}:${ip}`, PLACE_MISS_PER_HOUR, 3660))) {
+      return { ok: false, retryAfterSec: hourRetry, window: 'hour', scope: 'miss' };
+    }
+  }
+  return { ok: true };
 }
 
 const PLACE_TTL = 60 * 60 * 24; // 24h
@@ -309,11 +348,72 @@ function calcStats(competitors: any[], key: string, skipMissing = false) {
   return { avg: Math.round(avg * 100) / 100, median: Math.round(median * 100) / 100, count: values.length };
 }
 
+// ── 수집 실패의 응답·알림 공통 문구 (2026-12-30) ─────────────────────────────────
+// code(RATE_LIMITED 등)만으로는 "네이버가 429를 줬다"와 "쿨다운 때문에 요청도 못 보냈다"가
+// 구분되지 않았다. JSON에는 cause(upstream_429 | cooldown_active)·retryAfterSec을,
+// 텔레그램에는 같은 내용을 한 줄로 붙인다.
+function collectionFailureInfo(err: any): string {
+  if (!(err instanceof CollectionError)) return '';
+  const parts = [`코드 ${err.code}`];
+  if (err.reason) parts.push(`원인 ${err.reason}`);
+  if (err.upstreamStatus) parts.push(`HTTP ${err.upstreamStatus}`);
+  if (err.retryAfterSec) parts.push(`약 ${err.retryAfterSec}초 후 재시도 가능`);
+  return `\n[${parts.join(' · ')}]`;
+}
+
+function collectionErrorResponse(c: any, err: CollectionError) {
+  const status = err.code === 'NOT_FOUND' ? 404 : 503;
+  const body: Record<string, unknown> = { error: err.message, code: err.code, stage: err.stage, upstreamStatus: err.upstreamStatus };
+  if (err.reason) body.cause = err.reason;
+  if (err.retryAfterSec) {
+    body.retryAfterSec = err.retryAfterSec;
+    c.header('Retry-After', String(err.retryAfterSec));
+  }
+  return c.json(body, status);
+}
+
+/**
+ * 수집 실패 텔레그램 알림. 같은 쿨다운 구간(host + cooldownUntil)의 반복 실패는 한 번만 보낸다.
+ * 12-30처럼 429 하나가 호스트 쿨다운을 걸면 그 뒤 같은 호스트로 들어온 진단·분석이 모두
+ * cooldown_active로 즉시 실패해 같은 알림이 도배된다 — 첫 알림이 이미 원인을 담고 있다.
+ */
+async function notifyCollectionFailure(c: any, message: string, err: any): Promise<void> {
+  if (err instanceof CollectionError && err.host && err.cooldownUntil) {
+    const key = `failnotify:cooldown:${err.host}:${err.cooldownUntil}`;
+    const ttl = Math.max(1, Math.ceil((err.cooldownUntil - Date.now()) / 1000));
+    if (await cacheGet(c.env, key)) return; // 같은 쿨다운 구간의 두 번째 실패 — 이미 알렸다
+    await cachePut(c.env, key, { at: new Date().toISOString() }, ttl);
+  }
+  await notify(c.env, message);
+}
+
 // [1단계] 내 매장 진단
 app.get('/api/place', async (c) => {
   const query = c.req.query('query')?.trim();
   if (!query) {
     return c.json({ error: '전화번호나 상호를 입력해주세요.' }, 400);
+  }
+
+  const bypassed = !!c.env.RATE_LIMIT_BYPASS_TOKEN && c.req.query('bypass') === c.env.RATE_LIMIT_BYPASS_TOKEN;
+  if (!bypassed) {
+    const clientIp = c.req.header('CF-Connecting-IP') || 'unknown';
+    // 캐시 히트는 요청 한도는 쓰되 "캐시 미스 한도"는 쓰지 않는다.
+    const cacheHit = isStoreName(query)
+      ? (await cacheGet(c.env, `${CACHE_VERSION}:candidates:v1:${query}`)) !== null
+      : await hasCachedDiagnosis(c.env, query);
+    const limit = await checkPlaceRateLimit(c.env, clientIp, cacheHit);
+    if (!limit.ok) {
+      console.warn(JSON.stringify({ event: 'place_rate_limited', ip: clientIp, scope: limit.scope, window: limit.window, retryAfterSec: limit.retryAfterSec, cached: cacheHit }));
+      c.header('Retry-After', String(limit.retryAfterSec));
+      return c.json({
+        error: `요청이 잠시 많습니다. ${limit.retryAfterSec}초 후 다시 시도해 주세요.`,
+        code: 'RATE_LIMITED',
+        cause: 'client_rate_limit',
+        scope: limit.scope,
+        window: limit.window,
+        retryAfterSec: limit.retryAfterSec,
+      }, 429);
+    }
   }
 
   try {
@@ -327,8 +427,8 @@ app.get('/api/place', async (c) => {
     return c.json({ success: true, myStore });
   } catch (err: any) {
     console.error('진단 처리 중 오류:', err);
-    c.executionCtx.waitUntil(notify(c.env, `⚠️ [진단 실패] query="${query}"\n${err.message || err}`));
-    if (err instanceof CollectionError) return c.json({ error: err.message, code: err.code, stage: err.stage, upstreamStatus: err.upstreamStatus }, err.code === 'NOT_FOUND' ? 404 : 503);
+    c.executionCtx.waitUntil(notifyCollectionFailure(c, `⚠️ [진단 실패] query="${query}"\n${err.message || err}${collectionFailureInfo(err)}`, err));
+    if (err instanceof CollectionError) return collectionErrorResponse(c, err);
     return c.json({ error: err.message || '매장 정보를 찾을 수 없습니다.' }, 500);
   }
 });
@@ -431,7 +531,11 @@ app.get('/api/gap', async (c) => {
       let listing = await cacheGet<SearchListing>(c.env, listKey);
       try {
         if (!listing && cooldown && new Date(cooldown.retryAfter).getTime() > Date.now()) {
-          throw new CollectionError('RATE_LIMITED', 'list');
+          const until = new Date(cooldown.retryAfter).getTime();
+          throw new CollectionError('RATE_LIMITED', 'list', undefined, {
+            reason: 'cooldown_active', retryAfterSec: Math.max(1, Math.ceil((until - Date.now()) / 1000)),
+            cooldownUntil: until, host: 'map-list-cooldown',
+          });
         }
         if (!listing) {
           listing = await collectSearchListing(keyword!, category);
@@ -705,8 +809,8 @@ app.get('/api/gap', async (c) => {
     return c.json(responsePayload);
   } catch (err: any) {
     console.error('Gap 분석 중 오류:', err);
-    c.executionCtx.waitUntil(notify(c.env, `⚠️ [Gap 분석 실패 · ${actor}] placeId="${placeId}" keyword="${keyword || competitorQuery}"\n${err.message || err}\n(네이버 구조 변경 또는 차단 가능성 — §7 확인 요망)`));
-    if (err instanceof CollectionError) return c.json({ error: err.message, code: err.code, stage: err.stage, upstreamStatus: err.upstreamStatus }, err.code === 'NOT_FOUND' ? 404 : 503);
+    c.executionCtx.waitUntil(notifyCollectionFailure(c, `⚠️ [Gap 분석 실패 · ${actor}] placeId="${placeId}" keyword="${keyword || competitorQuery}"\n${err.message || err}\n(네이버 구조 변경 또는 차단 가능성 — §7 확인 요망)${collectionFailureInfo(err)}`, err));
+    if (err instanceof CollectionError) return collectionErrorResponse(c, err);
     return c.json({ error: err.message || 'Gap 분석에 실패했습니다.' }, 500);
   }
 });
@@ -1223,6 +1327,51 @@ async function eligibleRankKeywords(db: D1Database): Promise<string[]> {
   return (await eligibleRankKeywordSummaries(db)).map(r => r.keyword);
 }
 
+// ── /p/:placeId 미리보기 보호 (2026-12-30) ────────────────────────────────────
+// 미리보기는 noindex 페이지라 검색 유입용이 아니다. 12-30 14:36~14:41 크롤러(213.209.159.133)가
+// 5분간 사이트를 513번 훑으면서 /p/ 여러 ID가 캐시 미스 → 네이버 상세를 새로 긁었고,
+// 그 한 분에만 47개 업체로 82건이 몰려 429의 방아쇠가 됐다.
+//  ① 엣지 캐시(caches.default): 같은 페이지는 10분간 렌더·D1·네이버 요청 없이 응답
+//  ② D1 캐시 우선: 이미 저장된 매장은 네이버를 부르지 않고 그대로 렌더
+//  ③ 캐시 미스 라이브 수집 가드: 봇 UA는 라이브 수집을 하지 않고, 사람 요청도
+//     IP당 분당 3건·전체 분당 20건을 넘으면 네이버를 부르지 않고 잠시 후 재시도를 안내한다.
+const PREVIEW_EDGE_TTL = 600;
+const PREVIEW_SCRAPE_PER_MIN_IP = 3;
+const PREVIEW_SCRAPE_PER_HOUR_IP = 12;
+const PREVIEW_SCRAPE_PER_MIN_ALL = 20;
+
+/** 미리보기 라이브 수집을 할 수 없는 봇인가. 빈 UA·봇 UA·브라우저 페이지 이동 흔적이 없는 요청. */
+function isPreviewBot(c: any): boolean {
+  const ua = (c.req.header('user-agent') || '').trim();
+  if (!ua || AI_UA_PATTERN.test(ua)) return true;
+  const accept = (c.req.header('accept') || '').toLowerCase();
+  return !c.req.header('sec-fetch-mode') && !accept.includes('text/html');
+}
+
+/** 캐시 미스 라이브 수집이 허용될 때 null, 막혀야 하면 그 응답(네이버를 부르지 않는다). */
+async function previewScrapeGuard(c: any, placeId: string): Promise<Response | null> {
+  if (isPreviewBot(c)) {
+    console.warn(JSON.stringify({ event: 'preview_scrape_blocked', reason: 'bot_ua', placeId, ua: (c.req.header('user-agent') || '').slice(0, 120) }));
+    return c.text('아직 준비되지 않은 미리보기입니다.', 404, { 'Cache-Control': 'no-store' });
+  }
+  const ip = c.req.header('CF-Connecting-IP') || 'unknown';
+  const now = Date.now();
+  const minute = Math.floor(now / 60000);
+  const hour = Math.floor(now / 3600000);
+  const minRetry = Math.ceil((60000 - (now % 60000)) / 1000);
+  const hourRetry = Math.ceil((3600000 - (now % 3600000)) / 1000);
+  if (!(await consumeCounter(c.env, `preview-scrape:1m:${minute}:all`, PREVIEW_SCRAPE_PER_MIN_ALL, 120)) ||
+      !(await consumeCounter(c.env, `preview-scrape:1m:${minute}:${ip}`, PREVIEW_SCRAPE_PER_MIN_IP, 120))) {
+    console.warn(JSON.stringify({ event: 'preview_scrape_blocked', reason: 'rate_minute', placeId, ip }));
+    return c.text('미리보기를 준비하는 요청이 잠시 몰렸습니다. 잠시 후 다시 시도해 주세요.', 503, { 'Retry-After': String(minRetry), 'Cache-Control': 'no-store' });
+  }
+  if (!(await consumeCounter(c.env, `preview-scrape:1h:${hour}:${ip}`, PREVIEW_SCRAPE_PER_HOUR_IP, 3660))) {
+    console.warn(JSON.stringify({ event: 'preview_scrape_blocked', reason: 'rate_hour', placeId, ip }));
+    return c.text('미리보기를 준비하는 요청이 잠시 많습니다. 잠시 후 다시 시도해 주세요.', 503, { 'Retry-After': String(hourRetry), 'Cache-Control': 'no-store' });
+  }
+  return null;
+}
+
 // 매장 전용 미니홈피 (§6.11, 샘플 단계). 전 페이지 noindex — 결제 연동 전까지 색인되면 안 된다.
 // 매장 데이터는 §3.4 캐시 정책(placeId 24h)을 그대로 타므로 반복 조회로 네이버를 때리지 않는다.
 // Hono는 `:topic?` 옵셔널 파라미터를 받지 않는다(404가 난다). 라우트를 둘로 나눈다.
@@ -1233,19 +1382,28 @@ async function miniSite(c: any, slug?: string) {
   // 메타 태그(noindex)에 더해 헤더로도 막는다. 미리보기 URL이 외부에 붙여넣어져도
   // 검색엔진이 색인할 수 없어야 한다 — 이 페이지의 사진·정보는 아직 권리 확인 전이다.
   const noindexHeaders = { 'X-Robots-Tag': 'noindex, nofollow' };
-  try {
-    const store = await cachedPlace(c.env, placeId);
-    const topics = await pickTopics(store);
-    if (!slug) return c.html(renderMiniHome(store, topics), 200, noindexHeaders);
+  return edgeCached(c, PREVIEW_EDGE_TTL, async () => {
+    try {
+      // D1 캐시에 이미 있는 매장은 네이버를 부르지 않고 렌더한다.
+      let store = await peekCachedPlace(c.env, placeId);
+      if (!store) {
+        const blocked = await previewScrapeGuard(c, placeId);
+        if (blocked) return blocked;
+        store = await cachedPlace(c.env, placeId);
+      }
+      const topics = await pickTopics(store);
+      if (!slug) return c.html(renderMiniHome(store, topics), 200, noindexHeaders);
 
-    const topic = topics.find(t => t.slug === slug);
-    // 데이터가 없어서 안 만든 주제는 존재하지 않는 페이지다. 빈 페이지를 내주면 그게 저품질이다.
-    if (!topic) return c.redirect(`/p/${placeId}`, 302);
-    return c.html(renderMiniTopic(store, topic, topics), 200, noindexHeaders);
-  } catch (err: any) {
-    console.error('미니홈피 생성 실패:', err);
-    return c.text('매장 정보를 불러오지 못했습니다.', 500);
-  }
+      const topic = topics.find(t => t.slug === slug);
+      // 데이터가 없어서 안 만든 주제는 존재하지 않는 페이지다. 빈 페이지를 내주면 그게 저품질이다.
+      if (!topic) return c.redirect(`/p/${placeId}`, 302);
+      return c.html(renderMiniTopic(store, topic, topics), 200, noindexHeaders);
+    } catch (err: any) {
+      console.error('미니홈피 생성 실패:', err);
+      if (err instanceof CollectionError) return collectionErrorResponse(c, err);
+      return c.text('매장 정보를 불러오지 못했습니다.', 500);
+    }
+  }, 'preview-v1');
 }
 app.get('/p/:placeId', c => miniSite(c));
 app.get('/p/:placeId/:topic', c => miniSite(c, c.req.param('topic')));

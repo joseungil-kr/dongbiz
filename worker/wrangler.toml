@@ -2,6 +2,13 @@ name = "dongbiz-worker"
 main = "src/index.ts"
 compatibility_date = "2024-03-01"
 
+# Workers Logs (2026-12-30). 이 설정이 없어 12-30 14:41 429 장애 때 console.error로 남긴
+# 네이버 수집 실패(naver_collection_failure)의 코드·스택을 볼 수 없었고, HTTP 분석으로
+# 되짚어야 했다. observability를 켜면 대시보드에서 바로 추적된다.
+# (Workers Logs는 compatibility_date 2024-03-01 이상에서 동작한다.)
+[observability]
+enabled = true
+
 # 정적 프론트엔드 (public/index.html). /api/* 외 요청은 여기서 자동으로 서빙됨.
 [assets]
 directory = "./public"

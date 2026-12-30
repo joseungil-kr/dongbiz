@@ -11,7 +11,7 @@ const feed = 'window.__APOLLO_STATE__ = ' + JSON.stringify({
   'Feed:test': { type: 'FEED', createdString: '20260911' }
 }) + ';';
 
-function load(entry, fetch, timeout = false) {
+function load(entry, fetch, timeout = false, extra = {}) {
   const code = esbuild.buildSync({ entryPoints: [path.join(root, entry)], bundle: true,
     write: false, platform: 'browser', format: 'cjs', target: 'es2022' }).outputFiles[0].text;
   const module = { exports: {} };
@@ -20,7 +20,7 @@ function load(entry, fetch, timeout = false) {
     crypto: require('node:crypto').webcrypto, btoa, atob,
     console: { error() {}, log() {}, warn() {} },
     setTimeout: (fn, ms) => setTimeout(fn, ms === 15000 ? (timeout ? 5 : 10000) : 0),
-    clearTimeout, setInterval, clearInterval };
+    clearTimeout, setInterval, clearInterval, ...extra };
   vm.runInNewContext(code, context);
   return module.exports;
 }
