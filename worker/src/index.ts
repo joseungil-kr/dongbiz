@@ -1837,6 +1837,18 @@ app.get('/rank/:keyword', async (c) => {
   }
 
   return edgeCached(c, SEO_EDGE_TTL, async () => {
+  // 띄어쓰기 변형으로 들어와도 대표 표기 한 곳으로 canonical을 모아 중복 색인을 막는다.
+  // (2026-12-30) 색인이 걸린 %20 URL(/rank/안산%20누수탐지)은 그대로 두고, 같은 키워드의 다른
+  // 표기(공백 제거형 등)로 들어온 요청만 대표 URL로 301 한다. 지금까지는 그런 URL이 DB를
+  // 글자 그대로 조회해 404가 났다 — 301도 404도 아닌 중간 상태로 남기지 않는다.
+  const reps = await eligibleRankKeywordSummaries(db);
+  const primary = reps.find(k => normKeyword(k.keyword) === normKeyword(keyword));
+  const repKeyword = primary?.keyword || keyword;
+  // 공개 기준을 채운 대표 페이지만로 보낸다(아니면 301이 404로 끝난다).
+  if (primary && repKeyword !== keyword && p1PublicRank(primary.keyword, primary.last_at, primary.obs, primary.places)) {
+    return c.redirect('https://dongbiz.com/rank/' + encodeURIComponent(repKeyword), 301);
+  }
+
   const { results } = await db.prepare(`
     SELECT place_id, place_name, rank, visitor_reviews, blog_reviews, vote_count, photo_count, source, collected_at
     FROM rank_snapshots
@@ -1859,10 +1871,6 @@ app.get('/rank/:keyword', async (c) => {
 <a class="cta" href="/">내 매장 순위 무료로 진단하기</a></div>${siteFooter()}</body></html>`, 404);
   }
 
-  // 띄어쓰기 변형으로 들어와도 대표 표기 한 곳으로 canonical을 모아 중복 색인을 막는다.
-  const reps = await eligibleRankKeywordSummaries(db);
-  const primary = reps.find(k => normKeyword(k.keyword) === normKeyword(keyword));
-  const repKeyword = primary?.keyword || keyword;
   const volume = await db.prepare(`SELECT pc,mobile,measured_at,is_under_ten FROM (
     SELECT pc,mobile,measured_at,is_under_ten FROM keyword_volumes WHERE norm_keyword = ?
     UNION ALL
@@ -2128,6 +2136,12 @@ app.get('/cost/:slug', c => {
   return html ? c.html(html) : c.notFound();
 });
 
+// (2026-12-30) 끝 슬래시가 붙은 허브 주소는 정본(비슬래시)으로 301. 안내 HTML 404로 끝나면
+// 외부 링크·검색 결과의 끝슬래시 변형이 404로 남으므로, 흔한 변형만 가벼게 돌려보낸다.
+app.get('/guide/', (c) => c.redirect('/guide', 301));
+app.get('/rank/', (c) => c.redirect('/rank', 301));
+app.get('/cost/', (c) => c.redirect('/cost', 301));
+
 function sitemapResponse(urls: string) {
   return new Response(`<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
@@ -2135,28 +2149,41 @@ ${urls}
 </urlset>`, { headers: { 'Content-Type': 'application/xml; charset=utf-8' } });
 }
 
+// 사이트맵 lastmod (2026-12-30). lastmod가 없던 URL 19개(cost 16 + /, /guide, /rank)에
+// git 이력상 **마지막 콘텐츠 수정일**만 적는다. 확인하지 않은 날짜·오늘 날짜로 채우지 않는다.
+//  /            4745c71 2026-12-16 worker/public/index.html
+//  /guide       2e6bcd2 2026-12-14 /guide 허브 라우트 + src/guides.ts
+//  /rank        572f14b 2026-12-15 /rank 허브 라우트(계실장)
+//  /cost 이하    2e6bcd2 2026-12-14 data/content.json·src/cost-pages.ts (16개 페이지 공통)
+const STATIC_PAGE_LASTMOD: Record<string, string> = {
+  'https://dongbiz.com/': '2026-12-16',
+  'https://dongbiz.com/guide': '2026-12-14',
+  'https://dongbiz.com/rank': '2026-12-15',
+};
+const COST_LASTMOD = '2026-12-14';
+
 app.get('/sitemap-cost.xml', (c) => edgeCached(c, SEO_EDGE_TTL, async () => {
-  const urls = COST_URLS.map((url, i) => `  <url><loc>${url}</loc><changefreq>monthly</changefreq><priority>${i === 0 ? '0.8' : '0.7'}</priority></url>`).join('\n');
+  const urls = COST_URLS.map((url, i) => `  <url><loc>${url}</loc><lastmod>${COST_LASTMOD}</lastmod><changefreq>monthly</changefreq><priority>${i === 0 ? '0.8' : '0.7'}</priority></url>`).join('\n');
   return sitemapResponse(urls);
-}));
+}, 'cost-sitemap-v2'));
 
 app.get('/sitemap.xml', async (c) => {
   const db = c.env.DB;
   return edgeCached(c, SEO_EDGE_TTL, async () => {
     const summaries = db ? (await eligibleRankKeywordSummaries(db)).filter(r => p1PublicRank(r.keyword, r.last_at, r.obs, r.places)) : [];
     const urls = [
-      '  <url><loc>https://dongbiz.com/</loc><changefreq>weekly</changefreq><priority>1.0</priority></url>',
-      '  <url><loc>https://dongbiz.com/guide</loc><changefreq>weekly</changefreq><priority>0.9</priority></url>',
+      `  <url><loc>https://dongbiz.com/</loc><lastmod>${STATIC_PAGE_LASTMOD['https://dongbiz.com/']}</lastmod><changefreq>weekly</changefreq><priority>1.0</priority></url>`,
+      `  <url><loc>https://dongbiz.com/guide</loc><lastmod>${STATIC_PAGE_LASTMOD['https://dongbiz.com/guide']}</lastmod><changefreq>weekly</changefreq><priority>0.9</priority></url>`,
       ...GUIDES.map(g =>
         `  <url><loc>https://dongbiz.com/guide/${encodeURIComponent(g.slug)}</loc><lastmod>${g.updated}</lastmod><changefreq>monthly</changefreq><priority>0.8</priority></url>`
       ),
-      '  <url><loc>https://dongbiz.com/rank</loc><changefreq>daily</changefreq><priority>0.8</priority></url>',
+      `  <url><loc>https://dongbiz.com/rank</loc><lastmod>${STATIC_PAGE_LASTMOD['https://dongbiz.com/rank']}</lastmod><changefreq>daily</changefreq><priority>0.8</priority></url>`,
       ...summaries.map(r =>
         `  <url><loc>https://dongbiz.com/rank/${encodeURIComponent(r.keyword)}</loc>${sitemapObservationDate(r.last_at) ? `<lastmod>${sitemapObservationDate(r.last_at)}</lastmod>` : ''}<changefreq>weekly</changefreq><priority>0.6</priority></url>`
       ),
     ].join('\n');
     return sitemapResponse(urls);
-  }, 'rank-public-p1-v1');
+  }, 'rank-public-p1-v2');
 });
 
 // IndexNow Key Route

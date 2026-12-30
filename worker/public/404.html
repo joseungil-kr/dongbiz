@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="only light" />
+  <title>페이지를 찾을 수 없습니다 | 동네장사</title>
+  <!-- 2026-12-30: 없는 주소가 text/plain 13바이트로 끝나던 것을 HTML 안내 페이지로 바꿨다.
+       검색 색인은 막고(noindex) 링크는 따라가게 두며, HTTP 상태는 404 그대로다. -->
+  <meta name="robots" content="noindex, follow" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,PHN2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHdpZHRoPSc2NCcgaGVpZ2h0PSc2NCc+PHJlY3Qgd2lkdGg9JzY0JyBoZWlnaHQ9JzY0JyByeD0nMTYnIGZpbGw9JyMyNTYzRUInLz48dGV4dCB4PSczMicgeT0nNDUnIGZvbnQtZmFtaWx5PSdBcmlhbCwgc2Fucy1zZXJpZicgZm9udC1zaXplPScyOCcgZmlsbD0nI2ZmZicgdGV4dC1hbmNob3I9J21pZGRsZSc+64+ZPC90ZXh0Pjwvc3ZnPg==" />
+  <style>
+    :root { color-scheme: light; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+      background: #F8FAFC; color: #0F172A; line-height: 1.7;
+      font-family: Pretendard, -apple-system, "Malgun Gothic", "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+      padding: 28px 20px;
+    }
+    main { width: 100%; max-width: 560px; background: #fff; border: 1px solid #E2E8F0; border-radius: 20px; padding: 34px 26px; text-align: center; }
+    .code { display: inline-block; font-weight: 800; font-size: 13px; letter-spacing: .08em; color: #2563EB; background: #EFF6FF; border-radius: 999px; padding: 5px 12px; }
+    h1 { font-size: 24px; line-height: 1.35; margin: 16px 0 10px; letter-spacing: -.02em; }
+    p { margin: 0 0 22px; color: #475569; font-size: 15px; }
+    .links { display: grid; gap: 8px; text-align: left; }
+    .links a { display: block; padding: 13px 16px; border: 1px solid #E2E8F0; border-radius: 12px; color: #0F172A; font-weight: 700; text-decoration: none; }
+    .links a:hover { border-color: #CBD5E1; background: #F8FAFC; }
+    .links span { display: block; font-weight: 500; font-size: 12.5px; color: #64748B; margin-top: 2px; }
+    .cta { display: inline-block; margin-top: 22px; background: #2563EB; color: #fff; font-weight: 800; padding: 13px 22px; border-radius: 12px; text-decoration: none; }
+    .cta:hover { background: #1D4ED8; }
+  </style>
+</head>
+<body>
+  <main>
+    <span class="code">404</span>
+    <h1>이 주소에서는 페이지를 찾지 못했습니다</h1>
+    <p>주소가 바뀌었거나 오타가 있을 수 있습니다. 아래에서 원하는 화면으로 바로 이동하세요.</p>
+    <div class="links">
+      <a href="/">내 매장 순위 무료 진단하기<span>상호나 전화번호만 넣으면 30초 안에 진단합니다.</span></a>
+      <a href="/rank">키워드별 네이버 플레이스 순위 현황<span>관측이 쌓인 키워드의 상위 업체와 리뷰 지표.</span></a>
+      <a href="/guide">네이버 플레이스 상위노출 가이드<span>순위 조회·하락 원인·대표키워드 설정.</span></a>
+      <a href="/cost">철거·원상복구 비용과 견적 비교<span>안산·군포·시흥 상가·식당·카페·사무실.</span></a>
+    </div>
+    <a class="cta" href="/">홈으로 가기</a>
+  </main>
+</body>
+</html>

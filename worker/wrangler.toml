@@ -13,6 +13,9 @@ enabled = true
 [assets]
 directory = "./public"
 binding = "ASSETS"
+# 2026-12-30: 없는 주소가 정적 자산 기본값(text/plain 13B)으로 끝나던 것을 public/404.html로 응답한다.
+# HTTP 상태는 404 그대로이고, 404.html에는 meta robots noindex, follow가 있다.
+not_found_handling = "404-page"
 
 # D1 Database Bindings
 # 실행 전 필요: npx wrangler d1 create dongbiz-db  (Cloudflare 로그인 필요)
