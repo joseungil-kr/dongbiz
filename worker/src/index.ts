@@ -3422,6 +3422,31 @@ const CRON_TIMES = {
   FIXED_B: '0 12 * * *',
 };
 
+// ── 404 안내 페이지 (2026-12-30) ─────────────────────────────────────────────
+// 정적 자산이 없는 주소는 지금까지 Hono 기본값인 `text/plain 13B("404 Not Found")`로 끝났다
+// (wrangler [assets] not_found_handling은 Worker가 직접 응답할 때는 쓰이지 않는다).
+// API·정적 파일 확장자 요청은 기존처럼 짧은 text 404로 두고, 그 밖의 페이지 요청만
+// public/404.html을 404 상태로 돌려준다. 색인은 noindex로 막고 링크는 따라가게 둔다.
+app.notFound(async (c) => {
+  const url = new URL(c.req.url);
+  const isAsset = /\.[a-z0-9]{1,5}$/i.test(url.pathname);
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/admin') || isAsset) {
+    return c.text('404 Not Found', 404);
+  }
+  try {
+    if (c.env.ASSETS) {
+      const page = await c.env.ASSETS.fetch(new Request(new URL('/404.html', url.origin), { headers: { accept: 'text/html' } }));
+      if (page.ok) {
+        return new Response(page.body, {
+          status: 404,
+          headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' },
+        });
+      }
+    }
+  } catch { /* 자산을 못 읽으면 기본 text 404로 떨어진다 */ }
+  return c.text('404 Not Found', 404);
+});
+
 export default {
   fetch: app.fetch,
   scheduled: async (event: ScheduledEvent, env: Env, ctx: ExecutionContext) => {

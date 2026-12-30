@@ -107,7 +107,41 @@ test('공개 기준을 못 채운 키워드는 301 하지 않고 지금처럼 40
 });
 
 // ── 3) 404 안내 페이지 ───────────────────────────────────────────────────────
-test('404 — not_found_handling="404-page" 와 noindex 안내 HTML이 있다', () => {
+test('404 — 없는 주소는 안내 HTML(404 상태·noindex)로, API·확장자 요청은 짧은 text 404', async () => {
+  const page = fs.readFileSync(path.join(root, 'public/404.html'), 'utf8');
+  const app = load('src/index.ts', async () => new Response('', { status: 500 }), false, {
+    // static assets 대역: /404.html 만 있다고 가정
+    __asset: page,
+  }).default;
+  const env = {
+    DB: rankDB([]),
+    ASSETS: {
+      async fetch(req) {
+        const u = new URL(String(req.url));
+        if (u.pathname === '/404.html') return new Response(page, { status: 200, headers: { 'content-type': 'text/html; charset=utf-8' } });
+        return new Response('not found', { status: 404 });
+      },
+    },
+  };
+  const ctx = { waitUntil() {} };
+
+  const res = await app.fetch(new Request('https://local.test/no-such-page'), env, ctx);
+  assert.equal(res.status, 404);
+  assert.match(res.headers.get('content-type') || '', /text\/html/);
+  const body = await res.text();
+  assert.match(body, /<meta name="robots" content="noindex, follow"/);
+  assert.match(body, /페이지를 찾지 못했습니다/);
+
+  const api = await app.fetch(new Request('https://local.test/api/no-such-endpoint'), env, ctx);
+  assert.equal(api.status, 404);
+  assert.match(api.headers.get('content-type') || '', /text\/plain/);
+
+  const asset = await app.fetch(new Request('https://local.test/no-such.css'), env, ctx);
+  assert.equal(asset.status, 404);
+  assert.match(asset.headers.get('content-type') || '', /text\/plain/);
+});
+
+test('404 설정 — not_found_handling과 안내 HTML 파일이 저장소에 있다', () => {
   const toml = fs.readFileSync(path.join(root, 'wrangler.toml'), 'utf8');
   assert.match(toml, /not_found_handling = "404-page"/);
   const page = fs.readFileSync(path.join(root, 'public/404.html'), 'utf8');
